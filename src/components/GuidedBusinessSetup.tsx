@@ -32,6 +32,7 @@ import {
   getPresetById,
   slugifyBusinessName
 } from '../lib/businessPresets';
+import { NicheIcon } from './ui/NicheIcon';
 
 interface GuidedBusinessSetupProps {
   initialBusinessName?: string;
@@ -935,20 +936,42 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                         type="button"
                         onClick={() => handleSelectNiche(niche.id)}
                         style={{
-                          padding: '0.75rem 0.5rem',
+                          padding: '0.85rem 0.6rem',
                           borderRadius: '14px',
-                          background: selected ? 'rgba(245, 158, 11, 0.15)' : '#09090b',
+                          background: selected ? 'rgba(245, 158, 11, 0.14)' : '#09090b',
                           border: selected ? '2px solid #f59e0b' : '1px solid rgba(255,255,255,0.1)',
                           color: selected ? '#ffffff' : '#a1a1aa',
                           cursor: 'pointer',
                           display: 'flex',
                           flexDirection: 'column',
                           alignItems: 'center',
-                          gap: '0.35rem',
+                          gap: '0.5rem',
                           transition: 'all 0.2s'
                         }}
                       >
-                        <span style={{ fontSize: '1.45rem' }}>{niche.emoji}</span>
+                        <div
+                          style={{
+                            width: '40px',
+                            height: '40px',
+                            borderRadius: '11px',
+                            background: selected
+                              ? 'rgba(245, 158, 11, 0.22)'
+                              : 'rgba(255, 255, 255, 0.04)',
+                            border: selected
+                              ? '1px solid rgba(245, 158, 11, 0.5)'
+                              : '1px solid rgba(255, 255, 255, 0.08)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            transition: 'all 0.2s'
+                          }}
+                        >
+                          <NicheIcon
+                            name={niche.icon}
+                            size={20}
+                            color={selected ? '#fbbf24' : '#a1a1aa'}
+                          />
+                        </div>
                         <span style={{ fontSize: '0.75rem', fontWeight: 800 }}>{niche.shortLabel}</span>
                       </button>
                     );

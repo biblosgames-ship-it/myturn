@@ -32,6 +32,7 @@ import {
   slugifyBusinessName,
   getPresetById
 } from '../lib/businessPresets';
+import { NicheIcon } from './ui/NicheIcon';
 
 interface BusinessLandingPageProps {
   onStartFreeTrial: (prefill?: { businessName?: string; nicheId?: string }) => void;
@@ -476,7 +477,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                           setDemoBookedService(null);
                         }}
                         style={{
-                          padding: '0.32rem 0.65rem',
+                          padding: '0.35rem 0.72rem',
                           borderRadius: '999px',
                           border: active
                             ? '1px solid #f59e0b'
@@ -487,10 +488,14 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                           color: active ? '#fbbf24' : '#a1a1aa',
                           fontSize: '0.72rem',
                           fontWeight: 700,
-                          cursor: 'pointer'
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.38rem'
                         }}
                       >
-                        {niche.emoji} {niche.shortLabel}
+                        <NicheIcon name={niche.icon} size={13} color={active ? '#fbbf24' : '#a1a1aa'} />
+                        <span>{niche.shortLabel}</span>
                       </button>
                     );
                   })}
@@ -551,11 +556,11 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      fontSize: '1.35rem',
+                      color: '#fbbf24',
                       flexShrink: 0
                     }}
                   >
-                    {activePreset.emoji}
+                    <NicheIcon name={activePreset.icon} size={22} color="#fbbf24" />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div
@@ -754,7 +759,21 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '1.6rem' }}>{niche.emoji}</span>
+                  <div
+                    style={{
+                      width: '42px',
+                      height: '42px',
+                      borderRadius: '12px',
+                      background: 'rgba(245, 158, 11, 0.12)',
+                      border: '1px solid rgba(245, 158, 11, 0.28)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#fbbf24'
+                    }}
+                  >
+                    <NicheIcon name={niche.icon} size={20} color="#fbbf24" />
+                  </div>
                   <span
                     style={{
                       fontSize: '0.7rem',
@@ -1724,11 +1743,11 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                         fontSize: '0.9rem'
                       }}
                     >
-                      <option value="Belleza">💈 Barbería / Salón de Belleza / Uñas</option>
-                      <option value="Salud / Bienestar">🦷 Clínica / Consultorio / Spa</option>
-                      <option value="Vehículos">🚗 Lavado / Detailing / Taller</option>
-                      <option value="Gimnasio">🏋️ Entrenador / Estudio Fitness</option>
-                      <option value="Servicios Profesionales">💼 Servicios Profesionales / Asesorías</option>
+                      <option value="Belleza">Barbería / Salón de Belleza / Uñas</option>
+                      <option value="Salud / Bienestar">Clínica / Consultorio / Spa</option>
+                      <option value="Vehículos">Lavado / Detailing / Taller</option>
+                      <option value="Gimnasio">Entrenador / Estudio Fitness</option>
+                      <option value="Servicios Profesionales">Servicios Profesionales / Asesorías</option>
                     </select>
                   </div>
 

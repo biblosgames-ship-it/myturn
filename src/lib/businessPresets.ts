@@ -1,3 +1,11 @@
+export type NicheIconName =
+  | 'Scissors'
+  | 'Sparkles'
+  | 'Stethoscope'
+  | 'Car'
+  | 'Dumbbell'
+  | 'Briefcase';
+
 export interface StarterService {
   name: string;
   price: number;
@@ -11,7 +19,8 @@ export interface BusinessNichePreset {
   label: string;
   shortLabel: string;
   category: string; // Matches ClientUserHub categories
-  emoji: string;
+  icon: NicheIconName;
+  emoji: string; // Used only for plain-text WhatsApp share messages
   defaultBusinessName: string;
   defaultProfessionalTitle: string;
   defaultSlogan: string;
@@ -25,6 +34,7 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     label: 'Barbería',
     shortLabel: 'Barbería',
     category: 'Belleza',
+    icon: 'Scissors',
     emoji: '💈',
     defaultBusinessName: 'Barbería El Clásico',
     defaultProfessionalTitle: 'Barbero Profesional',
@@ -42,6 +52,7 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     label: 'Salón, Uñas y Estética',
     shortLabel: 'Salón / Uñas',
     category: 'Belleza',
+    icon: 'Sparkles',
     emoji: '💅',
     defaultBusinessName: 'Studio Glow Nails & Hair',
     defaultProfessionalTitle: 'Estilista & Especialista',
@@ -59,6 +70,7 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     label: 'Clínica y Salud',
     shortLabel: 'Clínica / Salud',
     category: 'Salud / Bienestar',
+    icon: 'Stethoscope',
     emoji: '🦷',
     defaultBusinessName: 'Consultorio Dental Sonrisa',
     defaultProfessionalTitle: 'Especialista en Salud',
@@ -75,6 +87,7 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     label: 'Lavado y Taller Auto',
     shortLabel: 'Auto / Taller',
     category: 'Vehículos',
+    icon: 'Car',
     emoji: '🚗',
     defaultBusinessName: 'Express Detailing & Wash',
     defaultProfessionalTitle: 'Especialista Automotriz',
@@ -91,6 +104,7 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     label: 'Entrenador / Estudio',
     shortLabel: 'Fitness',
     category: 'Gimnasio',
+    icon: 'Dumbbell',
     emoji: '🏋️',
     defaultBusinessName: 'Apex Personal Training',
     defaultProfessionalTitle: 'Entrenador Personal',
@@ -107,6 +121,7 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     label: 'Servicios y Asesorías',
     shortLabel: 'Servicios Pro',
     category: 'Servicios Profesionales',
+    icon: 'Briefcase',
     emoji: '💼',
     defaultBusinessName: 'Estudio Pro Consultores',
     defaultProfessionalTitle: 'Consultor Principal',
