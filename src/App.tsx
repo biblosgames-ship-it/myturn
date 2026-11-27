@@ -1,20 +1,36 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { User, LayoutDashboard, Menu, X, Phone, LogOut, Loader2 } from 'lucide-react';
+import { User, LayoutDashboard, Menu, X, Phone, LogOut, Loader2, Sparkles, Rocket } from 'lucide-react';
 import { ClientView } from './components/ClientView';
 import { BarberAuth } from './components/BarberAuth';
 import { supabase } from './lib/supabase';
+import { isGlobalAdminEmail } from './lib/adminConfig';
 
-// Code-splitting: Lazy load heavy admin & recovery dashboards
+// Code-splitting: Lazy load heavy admin, landing & guided onboarding views
 const BarberDashboard = lazy(() => import('./components/BarberDashboard').then(m => ({ default: m.BarberDashboard })));
 const SuperAdminDashboard = lazy(() => import('./components/SuperAdminDashboard').then(m => ({ default: m.SuperAdminDashboard })));
 const PasswordReset = lazy(() => import('./components/PasswordReset').then(m => ({ default: m.PasswordReset })));
 const BusinessClaimModal = lazy(() => import('./components/BusinessClaimModal').then(m => ({ default: m.BusinessClaimModal })));
+const BusinessLandingPage = lazy(() => import('./components/BusinessLandingPage').then(m => ({ default: m.BusinessLandingPage })));
+const GuidedBusinessSetup = lazy(() => import('./components/GuidedBusinessSetup').then(m => ({ default: m.GuidedBusinessSetup })));
 
-type AppView = 'landing' | 'barber' | 'client' | 'superadmin' | 'barber_login' | 'superadmin_login' | 'reset_password';
+type AppView =
+  | 'landing'
+  | 'business_landing'
+  | 'guided_setup'
+  | 'barber'
+  | 'client'
+  | 'superadmin'
+  | 'barber_login'
+  | 'superadmin_login'
+  | 'reset_password';
+
+const LANDING_PATHS = ['para-negocios', 'negocios', 'landing', 'demo'];
+const SETUP_PATHS = ['empezar', 'crear-negocio'];
 
 function App() {
   const [view, setView] = useState<AppView>('landing');
   const [tenant, setTenant] = useState<{ id: string, name: string } | null>(null);
+  const [setupPrefill, setSetupPrefill] = useState<{ businessName?: string; nicheId?: string }>({});
   const [activeClaimToken, setActiveClaimToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('claim');
@@ -75,28 +91,80 @@ function App() {
     if (newView === 'barber' || newView === 'superadmin' || newView === 'client') {
       localStorage.setItem('myturn_last_view', newView);
     }
+    if (typeof window !== 'undefined') {
+      const currentPath = window.location.pathname.replace(/^\/|\/$/g, '');
+      if (newView === 'business_landing' && !LANDING_PATHS.includes(currentPath)) {
+        window.history.pushState({}, '', '/para-negocios');
+      } else if (newView === 'guided_setup' && !SETUP_PATHS.includes(currentPath)) {
+        window.history.pushState({}, '', '/empezar');
+      } else if (
+        (newView === 'client' || newView === 'landing' || newView === 'barber') &&
+        (LANDING_PATHS.includes(currentPath) || SETUP_PATHS.includes(currentPath))
+      ) {
+        window.history.pushState({}, '', '/');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const openGuidedSetup = (prefill?: { businessName?: string; nicheId?: string }) => {
+    if (prefill) setSetupPrefill(prefill);
+    setIsMenuOpen(false);
+    handleSetView('guided_setup');
   };
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  // 1. Initial State from LocalStorage (Immediate UI fallback)
+  // 1. Initial State from LocalStorage & Popstate Sync
   useEffect(() => {
-    const savedView = localStorage.getItem('myturn_last_view');
-    if (savedView === 'barber' || savedView === 'superadmin' || savedView === 'client') {
-      setView(savedView as AppView);
+    const syncRouteFromUrl = () => {
+      const path = window.location.pathname.replace(/^\/|\/$/g, '').toLowerCase();
+      if (LANDING_PATHS.includes(path)) {
+        setView('business_landing');
+        return;
+      }
+      if (SETUP_PATHS.includes(path)) {
+        setView('guided_setup');
+        return;
+      }
+      if (!path) {
+        setTenant(null);
+        setView('client');
+      }
+    };
+
+    const path = window.location.pathname.replace(/^\/|\/$/g, '').toLowerCase();
+    if (LANDING_PATHS.includes(path)) {
+      setView('business_landing');
+    } else if (SETUP_PATHS.includes(path)) {
+      setView('guided_setup');
+    } else {
+      const savedView = localStorage.getItem('myturn_last_view');
+      if (savedView === 'barber' || savedView === 'superadmin' || savedView === 'client') {
+        setView(savedView as AppView);
+      }
     }
+
+    window.addEventListener('popstate', syncRouteFromUrl);
+    return () => window.removeEventListener('popstate', syncRouteFromUrl);
   }, []);
 
   // 2. Real Auth Check & Routing
   useEffect(() => {
     const path = window.location.pathname.replace(/^\/|\/$/g, '');
-    if (path === 'reset-password') {
+    const lowerPath = path.toLowerCase();
+    if (lowerPath === 'reset-password') {
       setView('reset_password');
       setLoading(false);
       return;
     }
 
-    if (path && path !== '') {
+    const isReservedPublicRoute = LANDING_PATHS.includes(lowerPath) || SETUP_PATHS.includes(lowerPath);
+    if (LANDING_PATHS.includes(lowerPath)) {
+      setView('business_landing');
+    } else if (SETUP_PATHS.includes(lowerPath)) {
+      setView('guided_setup');
+    } else if (path && path !== '') {
       setTenant({ id: path, name: '' });
       setView('client');
     }
@@ -108,6 +176,10 @@ function App() {
         if (barberId) {
           setTenant({ id: barberId, name: '' });
           setView('client');
+        } else if (LANDING_PATHS.includes(lowerPath)) {
+          setView('business_landing');
+        } else if (SETUP_PATHS.includes(lowerPath)) {
+          setView('guided_setup');
         } else if (!path && localStorage.getItem('myturn_last_view') === 'landing') {
           setView('landing');
         }
@@ -122,9 +194,25 @@ function App() {
       });
 
       const userEmail = session.user.email?.toLowerCase().trim() || '';
-      const isGlobalAdmin = ['admin@myturn.app', 'miturno.me@gmail.com'].includes(userEmail);
+      const isGlobalAdmin = isGlobalAdminEmail(userEmail);
+      const isGuidedSetupPending = localStorage.getItem('myturn_guided_setup_pending') === 'true';
       const isBarberRegistration = localStorage.getItem('myturn_pending_barber_setup') === 'true';
       const savedView = localStorage.getItem('myturn_last_view');
+
+      // 0. Guided Setup Wizard Return (e.g., right after Google OAuth signup)
+      if (isGuidedSetupPending) {
+        localStorage.removeItem('myturn_pending_barber_setup');
+        setView('guided_setup');
+        setLoading(false);
+        return;
+      }
+
+      // If user explicitly navigated to /para-negocios or /empezar, respect that view
+      if (isReservedPublicRoute) {
+        setView(LANDING_PATHS.includes(lowerPath) ? 'business_landing' : 'guided_setup');
+        setLoading(false);
+        return;
+      }
 
       // 1. Explicit Barber / Business Registration (Takes top priority)
       if (isBarberRegistration) {
@@ -454,6 +542,30 @@ function App() {
 
   const renderView = () => {
     switch (view) {
+      case 'business_landing':
+        return (
+          <BusinessLandingPage
+            onStartFreeTrial={(prefill) => openGuidedSetup(prefill)}
+            onLoginExisting={() => handleSetView('barber_login')}
+            onViewDirectory={() => {
+              setTenant(null);
+              handleSetView('client');
+            }}
+          />
+        );
+      case 'guided_setup':
+        return (
+          <GuidedBusinessSetup
+            initialBusinessName={setupPrefill.businessName}
+            initialNicheId={setupPrefill.nicheId}
+            onComplete={(tid) => {
+              if (tid) setTenant({ id: tid, name: '' });
+              handleSetView('barber');
+            }}
+            onBackToLanding={() => handleSetView('business_landing')}
+            onSwitchToLogin={() => handleSetView('barber_login')}
+          />
+        );
       case 'superadmin': 
         return <SuperAdminDashboard onSwitchToBarber={(tid) => {
           if (tid) {
@@ -464,27 +576,42 @@ function App() {
       case 'superadmin_login':
         return <BarberAuth isSuperAdmin onSuccess={() => handleSetView('superadmin')} />;
       case 'barber_login':
-        return <BarberAuth onSuccess={() => handleSetView('barber')} />;
+        return (
+          <BarberAuth
+            onSuccess={() => handleSetView('barber')}
+            onStartGuidedSetup={() => openGuidedSetup()}
+          />
+        );
       case 'barber': 
         return <BarberDashboard onSwitchToAdmin={() => handleSetView('superadmin')} />;
       case 'client': 
-        return <ClientView initialSlug={tenant?.id} />;
+        return (
+          <ClientView
+            initialSlug={tenant?.id}
+            onOpenBusinessLanding={() => handleSetView('business_landing')}
+          />
+        );
       case 'reset_password':
         return <PasswordReset onComplete={() => setView('client')} />;
       default: 
-        return <ClientView initialSlug={tenant?.id} />;
+        return (
+          <ClientView
+            initialSlug={tenant?.id}
+            onOpenBusinessLanding={() => handleSetView('business_landing')}
+          />
+        );
     }
   };
 
   return (
     <div className="app-container">
        <header className="no-print">
-        <div className="logo" onClick={() => { handleSetView('client'); setIsMenuOpen(false); }} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div className="logo" onClick={() => { setTenant(null); handleSetView('client'); setIsMenuOpen(false); }} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <img src="/logo-minurno-5.png" alt="MyTurn Logo" style={{ height: '32px', width: 'auto' }} />
           <span style={{ letterSpacing: '2px', fontWeight: 900 }}>MYTURN</span>
         </div>
         
-        <nav style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+        <nav style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           {showInstallBanner && (
             <button 
               onClick={handleInstall}
@@ -494,13 +621,34 @@ function App() {
               📲 Instalar App
             </button>
           )}
-            <div 
-              className="badge badge-success hide-on-mobile" 
-              style={{ cursor: 'pointer', background: 'var(--primary)', color: 'black', fontSize: '0.8rem', padding: '0.4rem 0.6rem' }} 
-              onClick={() => { handleSetView('client'); setIsMenuOpen(false); }}
-            >
-              Agendar Turno
-            </div>
+          <button
+            type="button"
+            onClick={() => { handleSetView('business_landing'); setIsMenuOpen(false); }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              padding: isSmallScreen ? '0.38rem 0.65rem' : '0.42rem 0.85rem',
+              borderRadius: 'var(--radius-full)',
+              border: view === 'business_landing' ? '1px solid #f59e0b' : '1px solid rgba(245, 158, 11, 0.45)',
+              background: view === 'business_landing' ? 'rgba(245, 158, 11, 0.2)' : 'rgba(245, 158, 11, 0.08)',
+              color: '#fbbf24',
+              fontSize: isSmallScreen ? '0.72rem' : '0.78rem',
+              fontWeight: 800,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            <Sparkles size={13} />
+            {isSmallScreen ? 'Negocios' : 'Para Negocios'}
+          </button>
+          <div 
+            className="badge badge-success hide-on-mobile" 
+            style={{ cursor: 'pointer', background: 'var(--primary)', color: 'black', fontSize: '0.8rem', padding: '0.42rem 0.75rem' }} 
+            onClick={() => { setTenant(null); handleSetView('client'); setIsMenuOpen(false); }}
+          >
+            Agendar Turno
+          </div>
           <button 
             className="btn btn-outline" 
             style={{ 
@@ -549,8 +697,8 @@ function App() {
           {/* Primary View Toggles (Visible only in menu on small screens) */}
           {isSmallScreen && (
             <>
-              <button className="btn btn-primary" style={{ padding: '1rem', justifyContent: 'center', fontSize: '1rem' }} onClick={() => { handleSetView('client'); setIsMenuOpen(false); }}>
-                📅 AGENDAR MI TURNO
+              <button className="btn btn-primary" style={{ padding: '1rem', justifyContent: 'center', fontSize: '1rem' }} onClick={() => { setTenant(null); handleSetView('client'); setIsMenuOpen(false); }}>
+                📅 VER NEGOCIOS Y AGENDAR
               </button>
               {showInstallBanner && (
                 <button className="btn btn-outline" style={{ padding: '1rem', justifyContent: 'center', color: 'var(--primary)', borderColor: 'var(--primary)' }} onClick={handleInstall}>
@@ -561,16 +709,33 @@ function App() {
             </>
           )}
 
+          {/* High-Converting B2B Option in Menu */}
+          <button
+            className="btn"
+            style={{
+              justifyContent: 'flex-start',
+              padding: '1.15rem 1.25rem',
+              fontSize: '1.05rem',
+              fontWeight: 800,
+              background: 'linear-gradient(135deg, rgba(245,158,11,0.18), rgba(245,158,11,0.06))',
+              border: '1.5px solid rgba(245,158,11,0.5)',
+              color: '#fbbf24'
+            }}
+            onClick={() => { handleSetView('business_landing'); setIsMenuOpen(false); }}
+          >
+            <Rocket size={20} /> Tengo un Negocio (30 días gratis)
+          </button>
+
           {user && (
             <button className="btn btn-outline" style={{ justifyContent: 'flex-start', padding: '1.25rem', fontSize: '1.1rem', fontWeight: 700, color: 'var(--primary)', borderColor: 'rgba(245,158,11,0.2)' }} onClick={() => { setShowProfileEditor(true); setIsMenuOpen(false); }}>
               <User size={20} /> Mi Perfil
             </button>
           )}
-          <button className="btn btn-outline" style={{ justifyContent: 'flex-start', padding: '1.25rem', fontSize: '1.1rem', fontWeight: 700 }} onClick={() => { handleSetView('client'); setIsMenuOpen(false); }}>
-            <User size={20} /> Soy Cliente
+          <button className="btn btn-outline" style={{ justifyContent: 'flex-start', padding: '1.25rem', fontSize: '1.1rem', fontWeight: 700 }} onClick={() => { setTenant(null); handleSetView('client'); setIsMenuOpen(false); }}>
+            <User size={20} /> Soy Cliente (Directorio)
           </button>
           <button className="btn btn-outline" style={{ justifyContent: 'flex-start', padding: '1.25rem', fontSize: '1.1rem', fontWeight: 700 }} onClick={() => { handleSetView('barber_login'); setIsMenuOpen(false); }}>
-            <LayoutDashboard size={20} /> Soy Profesional
+            <LayoutDashboard size={20} /> Soy Profesional (Entrar)
           </button>
           
           <div style={{ marginTop: 'auto', textAlign: 'center', padding: '1rem', color: 'var(--text-muted)', fontSize: '0.8rem' }}>

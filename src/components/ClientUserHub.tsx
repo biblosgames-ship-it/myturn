@@ -35,9 +35,10 @@ interface PlatformAd {
 
 interface ClientUserHubProps {
   onSelectBusiness: (id: string | null) => void;
+  onOpenBusinessLanding?: () => void;
 }
 
-export const ClientUserHub: React.FC<ClientUserHubProps> = ({ onSelectBusiness }) => {
+export const ClientUserHub: React.FC<ClientUserHubProps> = ({ onSelectBusiness, onOpenBusinessLanding }) => {
   const [savedBusinesses, setSavedBusinesses] = useState<SavedBusiness[]>([]);
   const [user, setUser] = useState<any>(null);
   const [showAuth, setShowAuth] = useState(false);
@@ -374,7 +375,10 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
            slug = parts[parts.length - 1];
         }
 
-        const { data } = await supabase.from('tenants').select('*').or(`slug.eq.${slug},id.eq.${slug}`).maybeSingle();
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slug);
+        const { data } = isUuid
+          ? await supabase.from('tenants').select('*').or(`slug.eq.${slug},id.eq.${slug}`).maybeSingle()
+          : await supabase.from('tenants').select('*').eq('slug', slug).maybeSingle();
         if (data) {
           scanner.clear();
           const biz = {
@@ -783,6 +787,57 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
           )}
         </div>
       </section>
+
+      {/* B2B Owner Acquisition Banner (Option to view Landing Page for Businesses) */}
+      {onOpenBusinessLanding && (
+        <section
+          onClick={onOpenBusinessLanding}
+          style={{
+            padding: '1.35rem 1.4rem',
+            background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(24, 24, 27, 0.95) 65%)',
+            border: '1px solid rgba(245, 158, 11, 0.42)',
+            borderRadius: '24px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            cursor: 'pointer',
+            boxShadow: '0 12px 30px -12px rgba(245, 158, 11, 0.25)',
+            transition: 'transform 0.2s ease'
+          }}
+          onMouseOver={(e) => (e.currentTarget.style.transform = 'translateY(-2px)')}
+          onMouseOut={(e) => (e.currentTarget.style.transform = 'translateY(0)')}
+        >
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#fbbf24', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.25rem' }}>
+              ✨ PARA DUEÑOS DE NEGOCIO • 30 DÍAS GRATIS
+            </div>
+            <h4 style={{ fontSize: '1.02rem', fontWeight: 900, margin: '0 0 0.25rem 0', color: '#ffffff', lineHeight: 1.25 }}>
+              ¿Tienes barbería, salón o trabajas con citas?
+            </h4>
+            <p style={{ fontSize: '0.78rem', color: '#d4d4d8', margin: 0, lineHeight: 1.4 }}>
+              Crea tu página de citas y cola en vivo en 2 minutos. Sin tarjeta.
+            </p>
+          </div>
+          <div
+            style={{
+              background: '#f59e0b',
+              color: '#09090b',
+              padding: '0.65rem 0.95rem',
+              borderRadius: '14px',
+              fontWeight: 900,
+              fontSize: '0.78rem',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              whiteSpace: 'nowrap',
+              flexShrink: 0
+            }}
+          >
+            Ver más <ArrowRight size={15} />
+          </div>
+        </section>
+      )}
 
       {/* Promo banner */}
       <section 

@@ -118,7 +118,7 @@ const QueueItem: React.FC<{ item: any, isGlobalPaused: boolean }> = ({ item, isG
   );
 };
 
-export const ClientView: React.FC<{ initialSlug?: string }> = ({ initialSlug }) => {
+export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?: () => void }> = ({ initialSlug, onOpenBusinessLanding }) => {
   const [selectedBusinessSlug, setSelectedBusinessSlug] = useState<string | null>(initialSlug || null);
   const [dbBusiness, setDbBusiness] = useState<BusinessData | null>(null);
   const [platformAd, setPlatformAd] = useState<{ id: string; title: string; subtitle?: string; badge?: string; link?: string; image_url?: string; target_url?: string } | null>(null);
@@ -698,7 +698,7 @@ export const ClientView: React.FC<{ initialSlug?: string }> = ({ initialSlug }) 
   if (!business) {
     return (
       <div className="animate-fade-in" style={{ width: '100%', maxWidth: '600px', margin: '0 auto', paddingBottom: '2rem' }}>
-        <ClientUserHub onSelectBusiness={setSelectedBusinessSlug} />
+        <ClientUserHub onSelectBusiness={setSelectedBusinessSlug} onOpenBusinessLanding={onOpenBusinessLanding} />
       </div>
     );
   }

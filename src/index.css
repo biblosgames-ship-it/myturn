@@ -488,3 +488,186 @@ input[type="time"]:focus {
   }
 }
 
+/* ============================================================================
+   PREMIUM B2B LANDING PAGE & GUIDED SETUP WIZARD STYLES
+   ============================================================================ */
+.landing-page {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background: #09090b;
+  color: #fafafa;
+  position: relative;
+  overflow-x: hidden;
+  width: 100%;
+}
+
+.landing-page h1,
+.landing-page h2,
+.landing-page h3,
+.landing-page h4,
+.wizard-shell h1,
+.wizard-shell h2,
+.wizard-shell h3 {
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.landing-section {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 4.5rem 1.5rem;
+  position: relative;
+  z-index: 2;
+}
+
+.landing-hero-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 3rem;
+  align-items: center;
+}
+
+.landing-bento-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.25rem;
+}
+
+.landing-bento-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.25rem;
+}
+
+.landing-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.5rem;
+  align-items: stretch;
+}
+
+.landing-calc-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 2rem;
+  align-items: center;
+}
+
+.landing-glass-card {
+  background: linear-gradient(180deg, rgba(24, 24, 27, 0.85) 0%, rgba(16, 16, 19, 0.95) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 22px;
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.landing-glass-card:hover {
+  border-color: rgba(245, 158, 11, 0.35);
+  box-shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.7), 0 0 30px -15px rgba(245, 158, 11, 0.15);
+}
+
+.landing-cta-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  background: linear-gradient(135deg, #f59e0b 0%, #fbbf24 50%, #d97706 100%);
+  color: #09090b;
+  font-weight: 800;
+  border: none;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s ease, filter 0.2s ease;
+  box-shadow: 0 12px 30px -8px rgba(245, 158, 11, 0.45);
+}
+
+.landing-cta-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 36px -8px rgba(245, 158, 11, 0.6);
+  filter: brightness(1.04);
+}
+
+.landing-cta-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  background: rgba(255, 255, 255, 0.04);
+  color: #fafafa;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.landing-cta-secondary:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(245, 158, 11, 0.45);
+  transform: translateY(-1px);
+}
+
+/* Custom Range Input for ROI Calculator */
+.myturn-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+  cursor: pointer;
+}
+
+.myturn-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 3px solid #09090b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45), 0 4px 12px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.myturn-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.myturn-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 3px solid #09090b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45);
+  cursor: pointer;
+}
+
+.wizard-niche-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+}
+
+@media (max-width: 960px) {
+  .landing-hero-grid,
+  .landing-calc-grid,
+  .landing-pricing-grid,
+  .landing-bento-3 {
+    grid-template-columns: 1fr;
+  }
+  .landing-section {
+    padding: 3.25rem 1.15rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .landing-bento-2 {
+    grid-template-columns: 1fr;
+  }
+  .wizard-niche-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+

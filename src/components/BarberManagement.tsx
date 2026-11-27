@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 
 import { supabase } from '../lib/supabase';
+import { isGlobalAdminEmail } from '../lib/adminConfig';
 import { compressImage, formatBytes } from '../lib/imageCompression';
 
 export interface CustomPromotion {
@@ -357,7 +358,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         const { data: { user: currentUser } } = await supabase.auth.getUser();
         if (currentUser) {
           const userEmail = (currentUser.email || '').toLowerCase().trim();
-          const isGlobalAdmin = ['admin@myturn.app', 'miturno.me@gmail.com'].includes(userEmail);
+          const isGlobalAdmin = isGlobalAdminEmail(userEmail);
           
           await supabase.from('users').upsert({
             id: currentUser.id,
@@ -412,7 +413,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
           try {
             const { data: { user } } = await supabase.auth.getUser();
             if (user) {
-              const isAdmin = ['admin@myturn.app', 'miturno.me@gmail.com'].includes((user.email || '').toLowerCase().trim());
+              const isAdmin = isGlobalAdminEmail(user.email);
               await supabase.from('users').upsert({
                 id: user.id,
                 tenant_id: tenantId,

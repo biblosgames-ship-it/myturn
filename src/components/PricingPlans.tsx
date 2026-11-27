@@ -12,48 +12,48 @@ export const PricingPlans: React.FC<PricingPlansProps> = ({ currentPlan = 'Free'
     {
       name: 'Free',
       price: '$0',
-      description: 'Esencial para barberos con pocos clientes.',
+      description: 'Esencial para empezar sin riesgo con tu enlace de citas.',
       icon: <Zap size={24} />,
       color: '#a1a1aa',
       features: [
         'Hasta 100 citas por mes',
-        'Panel de control básico',
+        'Tu enlace propio + Código QR',
         'Chat con clientes',
         '1 Profesional'
       ]
     },
     {
       name: 'Professional',
-      price: '$29',
-      description: 'Ideal para el barbero estrella que quiere control total.',
+      price: '$15',
+      popular: true,
+      description: 'Primer mes GRATIS. Se paga solo con 1 solo corte al mes.',
       icon: <Crown size={24} />,
       color: 'var(--primary)',
       features: [
-        'Citas ilimitadas',
-        'Gestión de Inventario',
-        'Reportes Financieros',
-        'Difusión de promociones',
-        '1 Profesional principal'
+        'Citas ilimitadas 24/7',
+        'Cola en vivo cronometrada',
+        'Gestión de Inventario y Caja',
+        'Reportes Financieros y CRM',
+        'Cartel QR imprimible + 1 Profesional'
       ]
     },
     {
       name: 'Multi-Professional',
-      price: '$79',
-      popular: true,
-      description: 'Para barberías con varios profesionales y estaciones.',
+      price: '$35',
+      description: 'Para barberías y salones con equipo y comisiones automáticas.',
       icon: <Rocket size={24} />,
       color: '#8b5cf6',
       features: [
         'Todo lo de Professional',
         'Hasta 5 Profesionales',
+        'Comisiones automáticas por barbero',
         'Multi-Estaciones de trabajo',
-        'API de WhatsApp oficial',
-        'Soporte prioritario'
+        'Soporte prioritario por WhatsApp'
       ]
     },
     {
       name: 'Multi-Negocios',
-      price: '$149',
+      price: '$79',
       description: 'Control total de múltiples sucursales y locales.',
       icon: <Building2 size={24} />,
       color: '#ec4899',
@@ -62,7 +62,7 @@ export const PricingPlans: React.FC<PricingPlansProps> = ({ currentPlan = 'Free'
         'Panel Centralizado',
         'Reportes Consolidados',
         'Profesionales ilimitados',
-        'Account Manager dedicado'
+        'Soporte dedicado'
       ]
     }
   ];

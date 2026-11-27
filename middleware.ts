@@ -5,13 +5,20 @@ export async function middleware(request: Request) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/|\/$/g, '');
 
-  // 1. Ignorar archivos estáticos (imágenes, js, css, etc.)
+  // 1. Ignorar archivos estáticos (imágenes, js, css, etc.) y rutas internas
   if (
     path.includes('.') || 
     path.startsWith('_') || 
     path === '' || 
     path === 'barber' || 
-    path === 'superadmin'
+    path === 'superadmin' ||
+    path === 'para-negocios' ||
+    path === 'negocios' ||
+    path === 'landing' ||
+    path === 'demo' ||
+    path === 'empezar' ||
+    path === 'crear-negocio' ||
+    path === 'reset-password'
   ) {
     return;
   }
@@ -25,8 +32,10 @@ export async function middleware(request: Request) {
     if (!supabaseUrl || !supabaseKey) return;
 
     // Consultamos solo los metadatos necesarios
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
+    const filter = isUuid ? `or=(slug.eq.${path},id.eq.${path})` : `slug.eq.${path}`;
     const response = await fetch(
-      `${supabaseUrl}/rest/v1/tenants?or=(slug.eq.${path},id.eq.${path})&select=name,logo,slogan`,
+      `${supabaseUrl}/rest/v1/tenants?${filter}&select=name,logo,slogan`,
       {
         headers: {
           'apikey': supabaseKey,

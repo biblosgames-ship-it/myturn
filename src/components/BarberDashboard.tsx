@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { isGlobalAdminEmail } from '../lib/adminConfig';
 import { BarberManagement } from './BarberManagement';
 import { InventoryManagement } from './InventoryManagement';
 import { FinanceManagement, Transaction, StaffMember } from './FinanceManagement';
@@ -555,7 +556,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
         try {
           const { data: userData } = await supabase.from('users').select('tenant_id, role').eq('id', user.id).maybeSingle();
           const userEmail = (user.email || '').toLowerCase().trim();
-          const isGlobalAdmin = ['admin@myturn.app', 'miturno.me@gmail.com'].includes(userEmail) || userData?.role === 'superadmin';
+          const isGlobalAdmin = isGlobalAdminEmail(userEmail) || userData?.role === 'superadmin';
           if (isGlobalAdmin) {
             setUserRole('superadmin');
           } else if (userData?.role) {

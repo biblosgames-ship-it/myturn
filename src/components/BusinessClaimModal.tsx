@@ -26,11 +26,14 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
       setLoading(true);
       setError(null);
       try {
-        const { data, error: fetchErr } = await supabase
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claimToken);
+        const baseQuery = supabase
           .from('tenants')
-          .select('id, name, slug, logo, logo_url, industry, plan_id, professional_name, claim_token, status')
-          .or(`claim_token.eq.${claimToken},id.eq.${claimToken}`)
-          .maybeSingle();
+          .select('id, name, slug, logo, logo_url, industry, plan_id, professional_name, claim_token, status');
+        
+        const { data, error: fetchErr } = isUuid
+          ? await baseQuery.or(`claim_token.eq.${claimToken},id.eq.${claimToken}`).maybeSingle()
+          : await baseQuery.eq('claim_token', claimToken).maybeSingle();
 
         if (fetchErr) throw fetchErr;
 

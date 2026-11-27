@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { ShieldCheck, ArrowRight, Lock, Mail, CheckCircle2, Building2, Chrome, Sparkles } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { isGlobalAdminEmail } from '../lib/adminConfig';
 
-export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolean }> = ({ onSuccess, isSuperAdmin }) => {
+export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolean, onStartGuidedSetup?: () => void }> = ({ onSuccess, isSuperAdmin, onStartGuidedSetup }) => {
   const [mode, setMode] = useState<'login' | 'register' | 'admin'>(isSuperAdmin ? 'admin' : 'login');
   const [inviteValid, setInviteValid] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
@@ -88,8 +89,7 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
 
     try {
       if (mode === 'admin') {
-        const adminEmails = ['admin@myturn.app', 'miturno.me@gmail.com'];
-        if (!adminEmails.includes(email.toLowerCase().trim())) {
+        if (!isGlobalAdminEmail(email)) {
           setErrorMsg('Este correo no tiene permisos de Administrador Global.');
           setLoading(false);
           return;
@@ -251,7 +251,14 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
               Ya tengo cuenta
             </button>
             <button 
-              onClick={() => { setMode('register'); setErrorMsg(''); }}
+              onClick={() => {
+                if (onStartGuidedSetup) {
+                  onStartGuidedSetup();
+                  return;
+                }
+                setMode('register');
+                setErrorMsg('');
+              }}
               style={{ 
                 flex: 1, 
                 padding: '0.5rem', 
@@ -263,7 +270,7 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
                 cursor: 'pointer'
               }}
             >
-              Soy Nuevo
+              Soy Nuevo (30 días gratis)
             </button>
           </div>
         )}
