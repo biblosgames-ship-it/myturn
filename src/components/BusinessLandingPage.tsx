@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   ArrowLeft,
@@ -146,8 +147,23 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
     }
   ];
 
+  // Lock body scroll & close on Escape while Demo Modal is open
+  useEffect(() => {
+    if (!showDemoModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowDemoModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showDemoModal]);
+
   return (
-    <div className="landing-page animate-fade-in">
+    <div className="landing-page">
       {/* Subtle Ambient Luxury Glow */}
       <div
         aria-hidden="true"
@@ -926,7 +942,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                   }}
                 >
                   <div style={{ fontSize: '0.7rem', color: '#a1a1aa', fontWeight: 700 }}>
-                    INTERRUCIONES MENOS
+                    INTERRUPCIONES MENOS
                   </div>
                   <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#ffffff', marginTop: '0.2rem' }}>
                     ~{monthlyAppointments}
@@ -1539,37 +1555,49 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
       </section>
 
       {/* ====================================================================
-          DEMO REQUEST MODAL (Leads + Instant Self-Serve Handoff)
+          DEMO REQUEST MODAL (Rendered via Portal directly in viewport center)
          ==================================================================== */}
-      {showDemoModal && (
-        <div
-          onClick={() => setShowDemoModal(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.85)',
-            backdropFilter: 'blur(10px)',
-            zIndex: 10000,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem'
-          }}
-        >
+      {showDemoModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="animate-fade-in"
+            onClick={() => setShowDemoModal(false)}
             style={{
-              width: '100%',
-              maxWidth: '460px',
-              background: '#141418',
-              border: '1px solid rgba(245, 158, 11, 0.35)',
-              borderRadius: '24px',
-              padding: '2rem',
-              position: 'relative',
-              boxShadow: '0 25px 60px rgba(0,0,0,0.8)'
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              width: '100vw',
+              height: '100dvh',
+              background: 'rgba(0, 0, 0, 0.82)',
+              backdropFilter: 'blur(10px)',
+              zIndex: 99999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '1rem',
+              overflowY: 'auto'
             }}
           >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-fade-in"
+              style={{
+                width: '100%',
+                maxWidth: '460px',
+                maxHeight: '90dvh',
+                overflowY: 'auto',
+                margin: 'auto',
+                background: '#141418',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                borderRadius: '24px',
+                padding: '1.75rem',
+                position: 'relative',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.85)',
+                color: '#fafafa'
+              }}
+            >
             <button
               onClick={() => setShowDemoModal(false)}
               style={{
@@ -1793,9 +1821,10 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
