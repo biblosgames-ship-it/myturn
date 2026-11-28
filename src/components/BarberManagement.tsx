@@ -5,13 +5,14 @@ import {
   Smile, Wind, Droplets, Briefcase, ShoppingBag, Bold, Italic, Underline, Type, 
   Image as ImageIcon, Eye, X, Minus, Sparkles, Cross, Wrench, Shield, Calculator, Building, 
   Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Camera,
-  Megaphone, Lock, ExternalLink
+  Megaphone, Lock, ExternalLink, MapPin, Navigation
 } from 'lucide-react';
 
 import { supabase } from '../lib/supabase';
 import { isGlobalAdminEmail } from '../lib/adminConfig';
 import { compressImage, formatBytes } from '../lib/imageCompression';
 import { BUSINESS_NICHE_PRESETS, getPresetById } from '../lib/businessPresets';
+import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 
 const resolveNicheIdFromTenant = (category?: string | null, industry?: string | null): string => {
   const raw = `${industry || ''} ${category || ''}`
@@ -119,6 +120,8 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
     closingTime: '20:00',
     address: '',
     mapUrl: '',
+    latitude: null as number | null,
+    longitude: null as number | null,
     ratingValue: 5.0,
     reviewsCount: 1,
     category: 'barberia',
@@ -130,6 +133,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
   const [brandCompressionNotice, setBrandCompressionNotice] = useState<string | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverCompressionNotice, setCoverCompressionNotice] = useState<string | null>(null);
+  const [isDetectingLocation, setIsDetectingLocation] = useState(false);
   const [staffImageFile, setStaffImageFile] = useState<File | null>(null);
   const [mainStaffId, setMainStaffId] = useState<string | null>(null);
   const [staffImageUrl, setStaffImageUrl] = useState<string>('');
@@ -190,6 +194,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
       const { data: tenant } = await supabase.from('tenants').select('*').eq('id', tenantId).single();
 
       if (tenant) {
+        const parsedFromMap = parseCoordsFromMapUrl(tenant.map_url);
         setBrand({
           name: tenant.name || '',
           professionalName: tenant.professional_name || '',
@@ -203,6 +208,8 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
           closingTime: tenant.closing_time || '20:00',
           address: tenant.address || '',
           mapUrl: tenant.map_url || '',
+          latitude: typeof tenant.latitude === 'number' ? tenant.latitude : (parsedFromMap?.lat ?? null),
+          longitude: typeof tenant.longitude === 'number' ? tenant.longitude : (parsedFromMap?.lng ?? null),
           ratingValue: tenant.rating_value || 5.0,
           reviewsCount: tenant.reviews_count || 1,
           category: resolveNicheIdFromTenant(tenant.category, tenant.industry),
@@ -345,6 +352,10 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
 
       const selectedPreset = getPresetById(brand.category);
 
+      const parsedCoords = parseCoordsFromMapUrl(brand.mapUrl);
+      const finalLat = brand.latitude ?? parsedCoords?.lat ?? null;
+      const finalLng = brand.longitude ?? parsedCoords?.lng ?? null;
+
       // 2. Update Tenant Branding & Settings
       const basePayload: any = { 
         name: brand.name,
@@ -357,6 +368,8 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         closing_time: brand.closingTime,
         address: brand.address,
         map_url: brand.mapUrl,
+        latitude: finalLat,
+        longitude: finalLng,
         rating_value: brand.ratingValue,
         reviews_count: brand.reviewsCount,
         category: selectedPreset.category,
@@ -379,10 +392,14 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
       }).eq('id', tenantId);
 
       if (resLogoUrl.error) {
-        // Fallback if cover_url or logo_url column doesn't exist yet
+        // Fallback if newer optional columns don't exist yet
         const retryPayload: any = { ...basePayload };
         if (resLogoUrl.error.message?.includes('cover_url')) {
           delete retryPayload.cover_url;
+        }
+        if (resLogoUrl.error.message?.includes('latitude') || resLogoUrl.error.message?.includes('longitude')) {
+          delete retryPayload.latitude;
+          delete retryPayload.longitude;
         }
         if (resLogoUrl.error.message?.includes('logo_url')) {
           retryPayload.logo = finalLogoUrl;
@@ -1025,12 +1042,103 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                 <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>GOOGLE MAPS URL</label>
                 <input 
                   type="text" 
-                  placeholder="https://goo.gl/maps/..."
+                  placeholder="https://www.google.com/maps/@18.4861,-69.9312..."
                   value={brand.mapUrl}
-                  onChange={(e) => setBrand({...brand, mapUrl: e.target.value})}
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
+                    const parsed = parseCoordsFromMapUrl(nextUrl);
+                    setBrand((prev) => ({
+                      ...prev,
+                      mapUrl: nextUrl,
+                      latitude: parsed ? parsed.lat : prev.latitude,
+                      longitude: parsed ? parsed.lng : prev.longitude
+                    }));
+                  }}
                   style={{ width: '100%', padding: '0.75rem', background: 'var(--background)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', color: 'var(--text)', fontSize: '0.875rem' }}
                 />
               </div>
+            </div>
+
+            {/* 1-Tap Business GPS Location Detection for "Cerca de mí" */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                padding: '0.85rem 1rem',
+                borderRadius: 'var(--radius-md)',
+                background:
+                  brand.latitude && brand.longitude
+                    ? 'rgba(16, 185, 129, 0.08)'
+                    : 'rgba(245, 158, 11, 0.07)',
+                border:
+                  brand.latitude && brand.longitude
+                    ? '1px solid rgba(16, 185, 129, 0.35)'
+                    : '1px dashed rgba(245, 158, 11, 0.4)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: '1 1 200px' }}>
+                <MapPin size={18} color={brand.latitude && brand.longitude ? '#34d399' : '#fbbf24'} style={{ flexShrink: 0 }} />
+                <div>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text)' }}>
+                    {brand.latitude && brand.longitude
+                      ? 'Ubicación GPS activa para "Negocios cerca de mí"'
+                      : 'Activa tu ubicación GPS para aparecer en búsquedas por zona'}
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                    {brand.latitude && brand.longitude
+                      ? `Coordenadas: ${brand.latitude.toFixed(5)}, ${brand.longitude.toFixed(5)} (recuerda guardar cambios)`
+                      : 'Toca el botón estando en tu local o pega tu enlace de Google Maps arriba.'}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isDetectingLocation}
+                onClick={() => {
+                  if (!navigator.geolocation) {
+                    alert('Tu navegador no soporta geolocalización. Puedes pegar tu enlace de Google Maps arriba.');
+                    return;
+                  }
+                  setIsDetectingLocation(true);
+                  navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                      const lat = pos.coords.latitude;
+                      const lng = pos.coords.longitude;
+                      setBrand((prev) => ({
+                        ...prev,
+                        latitude: lat,
+                        longitude: lng,
+                        mapUrl: prev.mapUrl?.trim() ? prev.mapUrl : buildGoogleMapsUrl(lat, lng)
+                      }));
+                      setIsDetectingLocation(false);
+                    },
+                    () => {
+                      setIsDetectingLocation(false);
+                      alert('No pudimos obtener tu ubicación. Revisa los permisos de GPS o pega tu enlace de Google Maps.');
+                    },
+                    { enableHighAccuracy: true, timeout: 10000 }
+                  );
+                }}
+                className="btn btn-outline"
+                style={{
+                  padding: '0.5rem 0.9rem',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  borderColor: 'var(--primary)',
+                  color: 'var(--primary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  cursor: isDetectingLocation ? 'wait' : 'pointer'
+                }}
+              >
+                <Navigation size={14} />
+                {isDetectingLocation ? 'Detectando...' : 'Usar ubicación actual'}
+              </button>
             </div>
             </div>
 

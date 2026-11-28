@@ -124,6 +124,8 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
             const { data: tenantData, error: tenantError } = await supabase.from('tenants').update({
               name: businessName || 'Mi Negocio',
               slug: slug,
+              plan_id: 'Free',
+              expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
               owner: email 
             }).eq('id', inviteTenantId).select().single();
             
@@ -133,6 +135,8 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
               const { data: retryData, error: retryError } = await supabase.from('tenants').update({
                 name: businessName || 'Mi Negocio',
                 slug: uniqueSlug,
+                plan_id: 'Free',
+                expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
                 owner: email 
               }).eq('id', inviteTenantId).select().single();
               if (retryError) throw retryError;
@@ -145,7 +149,7 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
               name: businessName || 'Mi Negocio',
               slug: slug,
               industry: 'General',
-              plan_id: 'Professional',
+              plan_id: 'Free',
               expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
               owner: email
             }).select().single();
@@ -157,7 +161,7 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
                 name: businessName || 'Mi Negocio',
                 slug: uniqueSlug,
                 industry: 'General',
-                plan_id: 'Professional',
+                plan_id: 'Free',
                 expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
                 owner: email
               }).select().single();

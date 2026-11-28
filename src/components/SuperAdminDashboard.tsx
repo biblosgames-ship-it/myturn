@@ -117,10 +117,10 @@ export const INDUSTRY_SERVICE_PRESETS: Record<string, { name: string; price: num
 const initialTenants: Tenant[] = [];
 
 const initialSaasPlans: SaasPlan[] = [
-  { id: 'Free', name: 'Free', price: '$0', priceAnnual: '$0', features: ['Hasta 100 turnos/mes', 'Soporte básico', '1 profesional', 'Panel básico'], capabilities: { advancedFinance: false, multipleStaff: false, whiteLabel: false, maxAppointments: 100, maxStaff: 1 } },
-  { id: 'Professional', name: 'Professional', price: '$29', priceAnnual: '$290', features: ['Turnos ilimitados', 'Inventario y Finanzas', '1 profesional principal', 'Reportes básicos'], capabilities: { advancedFinance: true, multipleStaff: false, whiteLabel: false, maxAppointments: 'Unlimited', maxStaff: 1 } },
-  { id: 'Multi-Professional', name: 'Multi-Professional', price: '$79', priceAnnual: '$790', features: ['Todo lo de Professional', 'Hasta 5 profesionales', 'Estaciones de trabajo', 'WhatsApp API'], capabilities: { advancedFinance: true, multipleStaff: true, whiteLabel: false, maxAppointments: 'Unlimited', maxStaff: 5 } },
-  { id: 'Multi-Negocios', name: 'Multi-Negocios', price: '$149', priceAnnual: '$1490', features: ['Multi-sucursal', 'Panel Centralizado', 'Profesionales ilimitados', 'Account Manager'], capabilities: { advancedFinance: true, multipleStaff: true, whiteLabel: true, maxAppointments: 'Unlimited', maxStaff: 'Unlimited' } },
+  { id: 'Free', name: 'Prueba Gratis', price: 'RD$0', priceAnnual: 'RD$0', features: ['30 días gratis', 'Citas ilimitadas', 'Cola en vivo + QR', 'Caja, tienda y reportes'], capabilities: { advancedFinance: true, multipleStaff: false, whiteLabel: false, maxAppointments: 'Unlimited', maxStaff: 1 } },
+  { id: 'Professional', name: 'Plan Profesional', price: 'RD$500', priceAnnual: 'RD$5,500', features: ['1 profesional • Citas ilimitadas', 'Inventario y Finanzas', 'Cartel QR imprimible', 'Reportes y CRM'], capabilities: { advancedFinance: true, multipleStaff: false, whiteLabel: false, maxAppointments: 'Unlimited', maxStaff: 1 } },
+  { id: 'Multi-Professional', name: 'Plan Multiusuario', price: 'RD$400/prof', priceAnnual: 'RD$4,400/prof', features: ['2+ profesionales', 'Cola propia por profesional', 'Comisiones automáticas', 'Multi-estaciones'], capabilities: { advancedFinance: true, multipleStaff: true, whiteLabel: false, maxAppointments: 'Unlimited', maxStaff: 'Unlimited' } },
+  { id: 'Multi-Negocios', name: 'Multi-Sucursales', price: 'A medida', priceAnnual: 'A medida', features: ['Múltiples sucursales', 'Panel Centralizado', 'Profesionales ilimitados', 'Soporte dedicado'], capabilities: { advancedFinance: true, multipleStaff: true, whiteLabel: true, maxAppointments: 'Unlimited', maxStaff: 'Unlimited' } },
 ];
 
 interface SuperAdminDashboardProps {
@@ -129,6 +129,7 @@ interface SuperAdminDashboardProps {
 
 export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwitchToBarber }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'businesses' | 'plans' | 'tickets' | 'ads' | 'settings'>('overview');
+  const [businessListFilter, setBusinessListFilter] = useState<'paid' | 'free' | 'invites' | 'all'>('paid');
   const [searchTerm, setSearchTerm] = useState('');
 
   const handleEnterTenant = (t: Tenant) => {
@@ -601,14 +602,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
         setTenants(tData.map(t => ({
           id: t.id || Math.random().toString(),
           name: t.name || 'Sin Nombre',
-          owner: t.owner || 'SaaS Business',
+          owner: t.owner || t.owner_email || 'SaaS Business',
           industry: (t.industry as any) || 'Otro',
-          status: (t.plan_id === 'Suspended' ? 'suspended' : 'active'),
+          status: (t.status === 'suspended' || t.plan_id === 'Suspended') ? 'suspended' : 'active',
           plan: (t.plan_id as any) || 'Free',
           appointmentsToday: 0,
           revenue: 0,
           logo: t.logo || t.logo_url || 'https://images.unsplash.com/photo-1512690196162-7c97262c5a95?w=100&h=100&fit=crop',
-          expiryDate: t.expiry_date || new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+          expiryDate: (t.expiry_date || new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()).split('T')[0],
           isFeatured: Boolean(t.is_featured),
           featuredBadge: t.featured_badge || 'DESTACADO',
           claimToken: t.claim_token,
@@ -633,12 +634,13 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
   const [selectedTenantForPayment, setSelectedTenantForPayment] = useState<Tenant | null>(null);
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [deletingTenant, setDeletingTenant] = useState<Tenant | null>(null);
+  const [isDeletingTenant, setIsDeletingTenant] = useState(false);
   
   // New state for SaaS Plans with LocalStorage Persistence
   const [saasPlans, setSaasPlans] = useState<SaasPlan[]>(initialSaasPlans);
   const [editingPlan, setEditingPlan] = useState<SaasPlan | null>(null);
   const [manualPaymentData, setManualPaymentData] = useState({
-    amount: 29.00,
+    amount: 500,
     method: 'Transferencia',
     expiryDate: '',
     plan: 'Professional' as 'Free' | 'Professional' | 'Multi-Professional' | 'Multi-Negocios',
@@ -701,21 +703,26 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
   const handleOpenPaymentModal = (tenant: Tenant) => {
     setSelectedTenantForPayment(tenant);
     const currentExpiry = new Date(tenant.expiryDate);
-    const nextExpiry = new Date(currentExpiry > new Date() ? currentExpiry : new Date());
+    const isValidDate = !isNaN(currentExpiry.getTime());
+    const nextExpiry = new Date(isValidDate && currentExpiry > new Date() ? currentExpiry : new Date());
     nextExpiry.setDate(nextExpiry.getDate() + 30);
     
-    // Calculate price based on plan name
+    // If upgrading from Free, pre-select Professional so converting to Paid is 1 click
+    const suggestedPlan = (!tenant.plan || String(tenant.plan).toLowerCase() === 'free')
+      ? 'Professional'
+      : (tenant.plan as 'Free' | 'Professional' | 'Multi-Professional' | 'Multi-Negocios');
+
     let price = 0;
-    if (tenant.plan === 'Professional') price = 29;
-    else if (tenant.plan === 'Multi-Professional') price = 79;
-    else if (tenant.plan === 'Multi-Negocios') price = 149;
+    if (suggestedPlan === 'Professional') price = 500;
+    else if (suggestedPlan === 'Multi-Professional') price = 400;
+    else if (suggestedPlan === 'Multi-Negocios') price = 1500;
 
     setManualPaymentData({
       amount: price,
       method: 'Transferencia',
       expiryDate: nextExpiry.toISOString().split('T')[0],
-      plan: tenant.plan as any,
-      status: tenant.status
+      plan: suggestedPlan,
+      status: tenant.status === 'suspended' ? 'active' : tenant.status
     });
   };
 
@@ -743,19 +750,63 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
 
 
   const handleDeleteTenant = async () => {
-    if (!deletingTenant) return;
-    
-    try {
-      const { error } = await supabase.from('tenants').delete().eq('id', deletingTenant.id);
-      if (error) throw error;
+    if (!deletingTenant || isDeletingTenant) return;
+    const targetId = deletingTenant.id;
+    setIsDeletingTenant(true);
 
-      await fetchTenants();
+    try {
+      // 1. Prefer the SECURITY DEFINER RPC (detaches users safely + bypasses missing DELETE RLS)
+      const { error: rpcError } = await supabase.rpc('superadmin_delete_tenant', {
+        p_tenant_id: targetId
+      });
+
+      if (rpcError) {
+        const rpcMissing =
+          rpcError.code === '42883' ||
+          rpcError.code === 'PGRST202' ||
+          rpcError.message?.toLowerCase().includes('could not find the function') ||
+          rpcError.message?.toLowerCase().includes('does not exist');
+
+        if (!rpcMissing) {
+          throw rpcError;
+        }
+
+        // 2. Fallback if migration v65 hasn't been executed yet
+        try {
+          await supabase.from('users').update({ tenant_id: null }).eq('tenant_id', targetId);
+        } catch (detachErr) {
+          console.warn('Could not detach users before delete:', detachErr);
+        }
+
+        const { data: deletedRows, error: delError } = await supabase
+          .from('tenants')
+          .delete()
+          .eq('id', targetId)
+          .select('id');
+
+        if (delError) throw delError;
+
+        if (!deletedRows || deletedRows.length === 0) {
+          throw new Error(
+            'Supabase bloqueó el borrado por permisos RLS (0 filas eliminadas). Ejecuta el archivo supabase_migration_v65.sql en el SQL Editor de Supabase y vuelve a intentarlo.'
+          );
+        }
+      }
+
+      if (localStorage.getItem('myturn_superadmin_selected_tenant') === targetId) {
+        localStorage.removeItem('myturn_superadmin_selected_tenant');
+      }
+
+      setTenants(prev => prev.filter(t => t.id !== targetId));
       setDeletingTenant(null);
       setShowSuccessToast(true);
       setTimeout(() => setShowSuccessToast(false), 3000);
+      await fetchTenants();
     } catch (err: any) {
       console.error('Delete error:', err);
-      alert('Error al borrar: ' + err.message);
+      alert('Error al borrar: ' + (err?.message || 'Verifica los permisos en Supabase.'));
+    } finally {
+      setIsDeletingTenant(false);
     }
   };
 
@@ -801,7 +852,43 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
     setTimeout(() => setShowSuccessToast(false), 3000);
   };
 
-  const filteredTenants = tenants.filter(t => (t.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
+  const isInvitationTenant = (t: Tenant) =>
+    Boolean(
+      (t.name && t.name.startsWith('Invitación:')) ||
+      (t.slug && t.slug.startsWith('invite-'))
+    );
+
+  const isFreePlanTenant = (t: Tenant) => {
+    if (isInvitationTenant(t)) return false;
+    const p = String(t.plan || 'Free').toLowerCase().trim();
+    return p === '' || p === 'free' || p === 'gratis' || p === 'trial' || p === 'prueba gratis';
+  };
+
+  const isPaidPlanTenant = (t: Tenant) => !isInvitationTenant(t) && !isFreePlanTenant(t);
+
+  const paidTenants = tenants.filter(isPaidPlanTenant);
+  const freeTenants = tenants.filter(isFreePlanTenant);
+  const inviteTenants = tenants.filter(isInvitationTenant);
+
+  const listScopedTenants =
+    businessListFilter === 'paid'
+      ? paidTenants
+      : businessListFilter === 'free'
+      ? freeTenants
+      : businessListFilter === 'invites'
+      ? inviteTenants
+      : tenants;
+
+  const filteredTenants = listScopedTenants.filter(t => {
+    const q = searchTerm.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      (t.name || '').toLowerCase().includes(q) ||
+      (t.owner || '').toLowerCase().includes(q) ||
+      (t.industry || '').toLowerCase().includes(q) ||
+      (t.plan || '').toLowerCase().includes(q)
+    );
+  });
 
   const handleDownloadCSV = () => {
     const headers = ['Nombre', 'Dueño', 'Plan', 'Expiración', 'Ingresos'];
@@ -817,7 +904,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", `reporte_cuentas_myturn_${new Date().toISOString().split('T')[0]}.csv`);
+    const listLabel =
+      businessListFilter === 'paid'
+        ? 'de_pago'
+        : businessListFilter === 'free'
+        ? 'plan_gratis'
+        : businessListFilter === 'invites'
+        ? 'invitaciones'
+        : 'todos';
+    link.setAttribute("download", `reporte_${listLabel}_myturn_${new Date().toISOString().split('T')[0]}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -955,23 +1050,68 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 {/* Stats Grid */}
                 <div className="saas-grid-4" style={{ marginBottom: '2rem' }}>
                   {[
-                    { label: 'Ingresos Totales', val: `$${GLOBAL_STATS.totalRevenue.toLocaleString()}`, trend: '+12.5%', icon: CreditCard, color: 'var(--primary)' },
-                    { label: 'Negocios Activos', val: GLOBAL_STATS.activeBusinesses, trend: '+4 esta semana', icon: Building2, color: '#3b82f6' },
-                    { label: 'Usuarios Finales', val: GLOBAL_STATS.totalUsers.toLocaleString(), trend: '+150 hoy', icon: Users, color: '#10b981' },
-                    { label: 'Cuentas en Prórroga', val: '12', trend: 'Revisión', icon: ShieldAlert, color: '#f43f5e' },
+                    {
+                      label: 'Negocios de Pago',
+                      val: paidTenants.length,
+                      trend: 'Ver lista de pago →',
+                      icon: CreditCard,
+                      color: 'var(--primary)',
+                      targetFilter: 'paid' as const
+                    },
+                    {
+                      label: 'En Plan Gratis (Prueba)',
+                      val: freeTenants.length,
+                      trend: 'Ver lista gratis →',
+                      icon: Sparkles,
+                      color: '#10b981',
+                      targetFilter: 'free' as const
+                    },
+                    {
+                      label: 'Invitaciones Pendientes',
+                      val: inviteTenants.length,
+                      trend: 'Gestionar códigos →',
+                      icon: Key,
+                      color: '#3b82f6',
+                      targetFilter: 'invites' as const
+                    },
+                    {
+                      label: 'Total Negocios Activos',
+                      val: paidTenants.length + freeTenants.length,
+                      trend: 'Ver todos →',
+                      icon: Building2,
+                      color: '#8b5cf6',
+                      targetFilter: 'all' as const
+                    },
                   ].map((stat, i) => (
-                <div key={i} className="card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <button
+                  key={i}
+                  type="button"
+                  className="card"
+                  onClick={() => {
+                    setBusinessListFilter(stat.targetFilter);
+                    setActiveTab('businesses');
+                  }}
+                  style={{
+                    padding: '1.5rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '1rem',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    width: '100%'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', width: '100%' }}>
                     <div style={{ padding: '0.5rem', background: `rgba(255,255,255,0.05)`, borderRadius: '10px', color: stat.color }}>
                       <stat.icon size={24} />
                     </div>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--success)', fontWeight: 700 }}>{stat.trend}</span>
+                    <span style={{ fontSize: '0.75rem', color: stat.color, fontWeight: 700 }}>{stat.trend}</span>
                   </div>
                   <div>
                     <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', fontWeight: 600, margin: 0 }}>{stat.label}</p>
                     <h3 style={{ fontSize: '1.75rem', fontWeight: 900, margin: 0 }}>{stat.val}</h3>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
 
@@ -1081,6 +1221,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
 
                       if (data) {
                         setLastInviteCode(code);
+                        setBusinessListFilter('invites');
                         try {
                            await navigator.clipboard.writeText(code);
                         } catch (clipErr) {
@@ -1100,6 +1241,120 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 </button>
               </div>
             </header>
+
+            {/* Separate Lists Switcher: Paid vs Free vs Invitations */}
+            <div className="no-print" style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+              gap: '0.75rem',
+              marginBottom: '1.25rem'
+            }}>
+              {[
+                {
+                  id: 'paid' as const,
+                  label: 'Negocios de Pago',
+                  subtitle: 'Profesional / Multiusuario',
+                  count: paidTenants.length,
+                  icon: CreditCard,
+                  accent: '#f59e0b',
+                  bgActive: 'rgba(245,158,11,0.14)',
+                  borderActive: 'rgba(245,158,11,0.55)'
+                },
+                {
+                  id: 'free' as const,
+                  label: 'Plan Gratis (Prueba)',
+                  subtitle: 'Registros en 30 días gratis',
+                  count: freeTenants.length,
+                  icon: Sparkles,
+                  accent: '#10b981',
+                  bgActive: 'rgba(16,185,129,0.14)',
+                  borderActive: 'rgba(16,185,129,0.55)'
+                },
+                {
+                  id: 'invites' as const,
+                  label: 'Invitaciones',
+                  subtitle: 'Códigos pendientes de uso',
+                  count: inviteTenants.length,
+                  icon: Key,
+                  accent: '#3b82f6',
+                  bgActive: 'rgba(59,130,246,0.14)',
+                  borderActive: 'rgba(59,130,246,0.55)'
+                },
+                {
+                  id: 'all' as const,
+                  label: 'Todos',
+                  subtitle: 'Vista combinada',
+                  count: tenants.length,
+                  icon: Building2,
+                  accent: '#a1a1aa',
+                  bgActive: 'rgba(255,255,255,0.08)',
+                  borderActive: 'rgba(255,255,255,0.3)'
+                }
+              ].map(tab => {
+                const isActive = businessListFilter === tab.id;
+                const TabIcon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setBusinessListFilter(tab.id)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                      padding: '0.9rem 1rem',
+                      borderRadius: 'var(--radius-md)',
+                      background: isActive ? tab.bgActive : 'var(--surface)',
+                      border: `1.5px solid ${isActive ? tab.borderActive : 'var(--border)'}`,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      transition: 'all 0.2s'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                      <div style={{
+                        width: '34px',
+                        height: '34px',
+                        borderRadius: '10px',
+                        background: isActive ? tab.accent : 'rgba(255,255,255,0.05)',
+                        color: isActive ? '#09090b' : tab.accent,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0
+                      }}>
+                        <TabIcon size={17} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '0.85rem', fontWeight: 800, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {tab.label}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {tab.subtitle}
+                        </div>
+                      </div>
+                    </div>
+                    <span style={{
+                      minWidth: '28px',
+                      height: '26px',
+                      padding: '0 0.45rem',
+                      borderRadius: '999px',
+                      background: isActive ? tab.accent : 'rgba(255,255,255,0.07)',
+                      color: isActive ? '#09090b' : 'var(--text)',
+                      fontSize: '0.8rem',
+                      fontWeight: 900,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0
+                    }}>
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
             {/* Print Header (Visible only when printing) */}
             <div className="print-only" style={{ display: 'none', marginBottom: '2rem' }}>
@@ -1148,9 +1403,33 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                     </tr>
                   </thead>
                 <tbody>
-                  {filteredTenants.map(t => {
-                    const isInvite = t.name && t.name.startsWith('Invitación:');
-                    const inviteCode = isInvite ? t.name.replace('Invitación:', '').trim() : '';
+                  {filteredTenants.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ padding: '3rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                        <p style={{ fontWeight: 800, fontSize: '0.95rem', margin: '0 0 0.35rem 0', color: 'var(--text)' }}>
+                          {businessListFilter === 'paid'
+                            ? 'No hay negocios en planes de pago todavía'
+                            : businessListFilter === 'free'
+                            ? 'No hay negocios registrados en Plan Gratis todavía'
+                            : businessListFilter === 'invites'
+                            ? 'No hay invitaciones pendientes'
+                            : 'No se encontraron registros'}
+                        </p>
+                        <p style={{ fontSize: '0.8rem', margin: 0 }}>
+                          {searchTerm
+                            ? 'Prueba limpiando el texto de búsqueda o cambiando de lista arriba.'
+                            : businessListFilter === 'paid'
+                            ? 'Cuando conviertas un negocio del Plan Gratis a Profesional o Multiusuario (botón de tarjeta), aparecerá aquí.'
+                            : businessListFilter === 'free'
+                            ? 'Los nuevos negocios que se registren en prueba gratuita de 30 días aparecerán automáticamente en esta lista.'
+                            : 'Puedes crear una invitación rápida con el botón superior.'}
+                        </p>
+                      </td>
+                    </tr>
+                  ) : filteredTenants.map(t => {
+                    const isInvite = isInvitationTenant(t);
+                    const isFree = isFreePlanTenant(t);
+                    const inviteCode = isInvite ? (t.name || '').replace('Invitación:', '').trim() : '';
 
                     return (
                     <tr key={t.id} style={{ borderBottom: '1px solid var(--border)' }}>
@@ -1161,7 +1440,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                                <Key size={20} />
                             </div>
                           ) : (
-                            <img src={t.logo || 'https://images.unsplash.com/photo-1512690196162-7c97262c5a95?w=100&h=100&fit=crop'} style={{ width: '40px', height: '40px', borderRadius: '10px' }} alt="" />
+                            <img src={t.logo || 'https://images.unsplash.com/photo-1512690196162-7c97262c5a95?w=100&h=100&fit=crop'} style={{ width: '40px', height: '40px', borderRadius: '10px', objectFit: 'cover' }} alt="" />
                           )}
                           <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -1195,8 +1474,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                         ) : (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                              <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: t.plan === 'Multi-Negocios' ? 'var(--primary)' : 'var(--text-muted)' }} />
-                              <span style={{ fontSize: '0.8125rem', fontWeight: 600 }}>{t.plan}</span>
+                              {isFree ? (
+                                <span style={{
+                                  fontSize: '0.7rem',
+                                  fontWeight: 800,
+                                  padding: '0.15rem 0.5rem',
+                                  borderRadius: '999px',
+                                  background: 'rgba(16,185,129,0.14)',
+                                  color: '#34d399',
+                                  border: '1px solid rgba(16,185,129,0.35)'
+                                }}>
+                                  Plan Gratis
+                                </span>
+                              ) : (
+                                <>
+                                  <div style={{ width: '7px', height: '7px', borderRadius: '50%', background: 'var(--primary)' }} />
+                                  <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text)' }}>{t.plan}</span>
+                                </>
+                              )}
                             </div>
                             <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                               <Clock size={10} /> Exp: {t.expiryDate}
@@ -1209,7 +1504,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                           <span className="badge badge-warning">ESPERANDO</span>
                         ) : (() => {
                           if (t.status === 'suspended') return <span className="badge badge-danger">SUSPENDIDO</span>;
-                          const today = new Date('2026-03-28');
+                          const today = new Date();
                           const expiry = new Date(t.expiryDate);
                           const diff = Math.ceil((expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
                           
@@ -1219,7 +1514,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                         })()}
                       </td>
                       <td style={{ padding: '1rem' }}>
-                        <span style={{ fontWeight: 800, fontSize: '0.875rem' }}>${isInvite ? '0' : t.revenue.toLocaleString()}</span>
+                        <span style={{ fontWeight: 800, fontSize: '0.875rem' }}>RD${isInvite ? '0' : t.revenue.toLocaleString()}</span>
                       </td>
                       <td className="saas-sticky-actions" style={{ 
                         padding: '1rem 1.25rem', 
@@ -1241,12 +1536,13 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                                 onClick={() => handleOpenPaymentModal(t)}
                                 style={{ 
                                   padding: '0.4rem', 
-                                  border: t.id === '1' ? '1.5px solid var(--primary)' : '1px solid var(--border)',
-                                  background: t.id === '1' ? 'rgba(245,158,11,0.1)' : 'transparent'
+                                  border: isFree ? '1.5px solid #10b981' : '1px solid var(--border)',
+                                  background: isFree ? 'rgba(16,185,129,0.12)' : 'transparent',
+                                  color: isFree ? '#34d399' : 'currentColor'
                                 }} 
-                                title="Registrar Pago Manual"
+                                title={isFree ? "Pasar a Plan de Pago / Registrar Pago" : "Registrar Pago / Cambiar Plan"}
                               >
-                                <CreditCard size={14} color={t.id === '1' ? 'var(--primary)' : 'currentColor'} />
+                                <CreditCard size={14} />
                               </button>
                               <button 
                                 className="btn btn-outline" 
@@ -1257,7 +1553,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                                   background: t.isFeatured ? 'rgba(245,158,11,0.1)' : 'transparent'
                                 }} 
                                 onClick={() => handleToggleFeatured(t.id, Boolean(t.isFeatured))}
-                                title={t.isFeatured ? "Quitar de destacados en la app" : "Destacar negocio en App (Patrocinado)"}
+                                title={t.isFeatured ? "Quitar de destacados en la app" : "Destacar negocio en App"}
                               >
                                 <Star size={14} fill={t.isFeatured ? '#f59e0b' : 'none'} />
                               </button>
@@ -1289,39 +1585,46 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                               </button>
                             </>
                           )}
-                          <button 
-                            className="btn btn-outline" 
-                            style={{ 
-                              padding: '0.4rem', 
-                              color: '#10b981', 
-                              borderColor: 'rgba(16,185,129,0.4)', 
-                              background: 'rgba(16,185,129,0.08)' 
-                            }} 
-                            onClick={() => handleEnterTenant(t)}
-                            title="Entrar al Panel Operativo de este Negocio"
-                          >
-                            <Scissors size={14} />
-                          </button>
-                          <button 
-                            className="btn btn-outline" 
-                            style={{ 
-                              padding: '0.4rem', 
-                              color: '#6366f1', 
-                              borderColor: 'rgba(99,102,241,0.4)', 
-                              background: 'rgba(99,102,241,0.08)' 
-                            }} 
-                            onClick={() => window.open(`/${t.slug || t.id}`, '_blank')}
-                            title="Ver Portal Web Público del Negocio"
-                          >
-                            <ExternalLink size={14} />
-                          </button>
                           {!isInvite && (
-                            <button className="btn btn-outline" style={{ padding: '0.4rem' }} onClick={() => setEditingTenant(t)} title="Configuración Avanzada">
-                              <Settings size={14} />
-                            </button>
+                            <>
+                              <button 
+                                className="btn btn-outline" 
+                                style={{ 
+                                  padding: '0.4rem', 
+                                  color: '#10b981', 
+                                  borderColor: 'rgba(16,185,129,0.4)', 
+                                  background: 'rgba(16,185,129,0.08)' 
+                                }} 
+                                onClick={() => handleEnterTenant(t)}
+                                title="Entrar al Panel Operativo de este Negocio"
+                              >
+                                <Scissors size={14} />
+                              </button>
+                              <button 
+                                className="btn btn-outline" 
+                                style={{ 
+                                  padding: '0.4rem', 
+                                  color: '#6366f1', 
+                                  borderColor: 'rgba(99,102,241,0.4)', 
+                                  background: 'rgba(99,102,241,0.08)' 
+                                }} 
+                                onClick={() => window.open(`/${t.slug || t.id}`, '_blank')}
+                                title="Ver Portal Web Público del Negocio"
+                              >
+                                <ExternalLink size={14} />
+                              </button>
+                              <button className="btn btn-outline" style={{ padding: '0.4rem' }} onClick={() => setEditingTenant(t)} title="Configuración Avanzada">
+                                <Settings size={14} />
+                              </button>
+                            </>
                           )}
-                          <button className="btn btn-outline" style={{ padding: '0.4rem', color: '#ef4444' }} onClick={() => setDeletingTenant(t)} title="Eliminar / Auditoría">
-                            <AlertCircle size={14} />
+                          <button
+                            className="btn btn-outline"
+                            style={{ padding: '0.4rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.08)' }}
+                            onClick={() => setDeletingTenant(t)}
+                            title={isInvite ? "Eliminar invitación definitivamente" : "Eliminar negocio definitivamente"}
+                          >
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </td>
@@ -1840,15 +2143,22 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                     value={manualPaymentData.plan}
                     onChange={(e) => {
                       const newPlan = e.target.value as any;
-                      const newAmount = newPlan === 'Professional' ? 29.99 : (newPlan === 'Enterprise' ? 99.00 : 0);
+                      const newAmount =
+                        newPlan === 'Professional'
+                          ? 500
+                          : newPlan === 'Multi-Professional'
+                          ? 400
+                          : newPlan === 'Multi-Negocios'
+                          ? 1500
+                          : 0;
                       setManualPaymentData({...manualPaymentData, plan: newPlan, amount: newAmount});
                     }}
                     style={{ padding: '0.75rem', background: 'var(--background)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', color: 'var(--text)', fontWeight: 700 }}
                   >
-                    <option value="Free">Plan Free</option>
-                    <option value="Professional">Plan Professional</option>
-                    <option value="Multi-Professional">Plan Multi-Professional</option>
-                    <option value="Multi-Negocios">Plan Multi-Negocios</option>
+                    <option value="Free">Plan Gratis (Prueba 30 días)</option>
+                    <option value="Professional">Plan Profesional (RD$500/mes)</option>
+                    <option value="Multi-Professional">Plan Multiusuario (RD$400/prof)</option>
+                    <option value="Multi-Negocios">Plan Multi-Sucursales</option>
                   </select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
@@ -2168,8 +2478,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
         </div>
       )}
 
-      {/* Critical Actions Modal (AlertCircle) */}
-      {deletingTenant && (
+      {/* Delete Confirmation Modal */}
+      {deletingTenant && (() => {
+        const deletingIsInvite = isInvitationTenant(deletingTenant);
+        return (
         <div style={{
           position: 'fixed',
           top: 0,
@@ -2181,37 +2493,60 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
           alignItems: 'center',
           justifyContent: 'center',
           zIndex: 4000,
-          backdropFilter: 'blur(8px)'
+          backdropFilter: 'blur(8px)',
+          padding: '1rem'
         }}>
-          <div className="card animate-scale-in" style={{ width: '100%', maxWidth: '400px', padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', textAlign: 'center' }}>
+          <div className="card animate-scale-in" style={{ width: '100%', maxWidth: '420px', padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', textAlign: 'center' }}>
             <div style={{ width: '64px', height: '64px', background: 'rgba(239,68,68,0.1)', color: '#ef4444', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto' }}>
-              <AlertCircle size={32} />
+              <Trash2 size={30} />
             </div>
             <div>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 900 }}>Eliminar Negocio Permanente</h3>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 900 }}>
+                {deletingIsInvite ? 'Eliminar Invitación' : 'Eliminar Negocio Permanente'}
+              </h3>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.5rem' }}>
-                Estás a punto de **BORRAR DEFINITIVAMENTE** a <span style={{ fontWeight: 800, color: 'var(--text)' }}>{deletingTenant.name}</span>.
+                Estás a punto de <strong style={{ color: '#ef4444' }}>BORRAR DEFINITIVAMENTE</strong> {deletingIsInvite ? 'la invitación' : 'a'}{' '}
+                <span style={{ fontWeight: 800, color: 'var(--text)' }}>{deletingTenant.name}</span>.
               </p>
             </div>
             
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                 <button 
+                  type="button"
+                  disabled={isDeletingTenant}
                   onClick={() => handleDeleteTenant()}
-
                   className="btn" 
-                  style={{ width: '100%', padding: '1rem', background: '#ef4444', color: 'white', border: 'none', fontWeight: 800 }}
+                  style={{ width: '100%', padding: '1rem', background: '#ef4444', color: 'white', border: 'none', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', opacity: isDeletingTenant ? 0.7 : 1 }}
                 >
-                  BORRAR DEFINITIVAMENTE
+                  {isDeletingTenant ? (
+                    <>
+                      <Loader2 className="animate-spin" size={18} />
+                      ELIMINANDO...
+                    </>
+                  ) : (
+                    'BORRAR DEFINITIVAMENTE'
+                  )}
                 </button>
                 <div style={{ padding: '0.75rem', background: 'rgba(239,68,68,0.1)', borderRadius: '8px', fontSize: '0.75rem', color: '#ef4444', fontWeight: 700 }}>
-                    ADVERTENCIA: Esta acción es irreversible. Se eliminarán todos los servicios, profesionales y citas asociados.
+                  {deletingIsInvite
+                    ? 'ADVERTENCIA: Este código de invitación dejará de existir y no podrá ser usado.'
+                    : 'ADVERTENCIA: Esta acción es irreversible. Se eliminarán los servicios, citas y datos del negocio (las cuentas de usuario no se borran).'}
                 </div>
             </div>
 
-            <button onClick={() => setDeletingTenant(null)} className="btn btn-outline" style={{ width: '100%' }}>Cancelar</button>
+            <button
+              type="button"
+              disabled={isDeletingTenant}
+              onClick={() => setDeletingTenant(null)}
+              className="btn btn-outline"
+              style={{ width: '100%' }}
+            >
+              Cancelar
+            </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Success Toast */}
       {showSuccessToast && (

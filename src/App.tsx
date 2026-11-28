@@ -229,7 +229,7 @@ function App() {
             name: rawName,
             slug: uniqueSlug,
             industry: 'General',
-            plan_id: 'Professional',
+            plan_id: 'Free',
             expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
             owner: session.user.email
           }).select().single();
@@ -241,7 +241,8 @@ function App() {
             const { data: fallbackT } = await supabase.from('tenants').insert({
               name: rawName,
               slug: uniqueSlug,
-              plan_id: 'Professional'
+              plan_id: 'Free',
+              expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
             }).select().single();
             if (fallbackT) newTenantId = fallbackT.id;
           }
@@ -411,7 +412,8 @@ function App() {
               name: rawName,
               slug: uniqueSlug,
               industry: 'General',
-              plan_id: 'Professional',
+              plan_id: 'Free',
+              expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
               professional_name: session.user.user_metadata?.full_name || 'Propietario'
             };
             let { data: tData, error: tErr } = await supabase.from('tenants').insert({

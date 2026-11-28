@@ -227,7 +227,7 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       slug: uniqueSlug,
       category: activePreset.category,
       industry: activePreset.label,
-      plan_id: 'Professional',
+      plan_id: 'Free',
       expiry_date: trialExpiry,
       professional_name: ownerFullName.trim() || userObj.user_metadata?.full_name || 'Propietario',
       professional_title: activePreset.defaultProfessionalTitle,
@@ -475,7 +475,7 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         closing_time: closeTime,
         is_open: true,
         booking_mode: 'online',
-        plan_id: 'Professional',
+        plan_id: 'Free',
         expiry_date: trialExpiry
       };
       if (uploadedLogoUrl) {

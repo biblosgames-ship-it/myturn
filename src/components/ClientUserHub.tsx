@@ -1,10 +1,11 @@
-import { LayoutGrid, Clock, Star, ArrowRight, Search, Plus, QrCode, X, CheckCircle2, Loader2, User, LogOut, Edit3, Phone, Mail, Settings, Scissors, Heart, Sparkles, Footprints, Camera, Share2, Facebook, Car, Briefcase, Book, Home, Dumbbell, Ticket, Megaphone, MapPin } from 'lucide-react';
+import { LayoutGrid, Clock, Star, ArrowRight, Search, Plus, QrCode, X, CheckCircle2, Loader2, User, LogOut, Edit3, Phone, Mail, Settings, Scissors, Heart, Sparkles, Footprints, Camera, Share2, Facebook, Car, Briefcase, Book, Home, Dumbbell, Ticket, Megaphone, MapPin, Navigation } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { ClientAuth } from './ClientAuth';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { BUSINESS_NICHE_PRESETS } from '../lib/businessPresets';
 import { NicheIcon } from './ui/NicheIcon';
+import { parseCoordsFromMapUrl, calculateDistanceKm, formatDistance, type GeoCoords } from '../lib/geoUtils';
 
 interface SavedBusiness {
   id: string;
@@ -25,6 +26,9 @@ interface SavedBusiness {
   coverUrl?: string;
   address?: string;
   brandColor?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  distanceKm?: number | null;
 }
 
 interface ClientUserHubProps {
@@ -45,6 +49,32 @@ export const ClientUserHub: React.FC<ClientUserHubProps> = ({ onSelectBusiness, 
   const [discoverBusinesses, setDiscoverBusinesses] = useState<SavedBusiness[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
   const [showShareModal, setShowShareModal] = useState(false);
+
+  // Geolocation ("Cerca de mí") state
+  const [userLocation, setUserLocation] = useState<GeoCoords | null>(null);
+  const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [maxRadiusKm, setMaxRadiusKm] = useState<number | null>(15);
+
+  const handleRequestLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationError('Tu navegador no soporta ubicación GPS.');
+      return;
+    }
+    setIsLocating(true);
+    setLocationError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setIsLocating(false);
+      },
+      () => {
+        setIsLocating(false);
+        setLocationError('Activa el permiso de ubicación para ver negocios cercanos.');
+      },
+      { enableHighAccuracy: false, timeout: 9000, maximumAge: 300000 }
+    );
+  };
 
   const handleShare = () => {
     setShowShareModal(true);
@@ -200,24 +230,29 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
         if (tError) throw tError;
 
         if (tenants) {
-          setSavedBusinesses(tenants.map(t => ({
-            id: t.slug || t.id,
-            realId: t.id,
-            name: t.name,
-            professional: t.professional_name || 'Personal Principal',
-            title: t.professional_title || 'Servicios',
-            logo: t.logo_url || t.logo || '/logo-myturn.png',
-            coverUrl: t.cover_url || undefined,
-            address: t.address || undefined,
-            brandColor: t.color || '#f59e0b',
-            rating: Number(t.rating_value || 5.0),
-            lastVisit: 'Guardado',
-            category: t.category,
-            industry: t.industry,
-            isFeatured: Boolean(t.is_featured),
-            featuredBadge: t.featured_badge || 'DESTACADO',
-            isFavorite: savedIds.find(s => s.tenant_id === t.id)?.is_favorite || false
-          })).sort((a, b) => (b.isFavorite ? 1 : 0) - (a.isFavorite ? 1 : 0)));
+          setSavedBusinesses(tenants.map(t => {
+            const parsedCoords = parseCoordsFromMapUrl(t.map_url);
+            return {
+              id: t.slug || t.id,
+              realId: t.id,
+              name: t.name,
+              professional: t.professional_name || 'Personal Principal',
+              title: t.professional_title || 'Servicios',
+              logo: t.logo_url || t.logo || '/logo-myturn.png',
+              coverUrl: t.cover_url || undefined,
+              address: t.address || undefined,
+              brandColor: t.color || '#f59e0b',
+              latitude: typeof t.latitude === 'number' ? t.latitude : (parsedCoords?.lat ?? null),
+              longitude: typeof t.longitude === 'number' ? t.longitude : (parsedCoords?.lng ?? null),
+              rating: Number(t.rating_value || 5.0),
+              lastVisit: 'Guardado',
+              category: t.category,
+              industry: t.industry,
+              isFeatured: Boolean(t.is_featured),
+              featuredBadge: t.featured_badge || 'DESTACADO',
+              isFavorite: savedIds.find(s => s.tenant_id === t.id)?.is_favorite || false
+            };
+          }).sort((a, b) => (b.isFavorite ? 1 : 0) - (a.isFavorite ? 1 : 0)));
         }
       } else {
         setSavedBusinesses([]);
@@ -311,23 +346,28 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
       if (error) throw error;
       
       if (data) {
-        setDiscoverBusinesses(data.map(t => ({
-          id: t.slug || t.id,
-          realId: t.id,
-          name: t.name,
-          professional: t.professional_name || 'Personal Principal',
-          title: t.professional_title || 'Servicios',
-          logo: t.logo_url || t.logo || '/logo-myturn.png',
-          coverUrl: t.cover_url || undefined,
-          address: t.address || undefined,
-          brandColor: t.color || '#f59e0b',
-          rating: Number(t.rating_value || 5.0),
-          lastVisit: 'Sugerido',
-          category: t.category,
-          industry: t.industry,
-          isFeatured: Boolean(t.is_featured),
-          featuredBadge: t.featured_badge || 'DESTACADO'
-        })));
+        setDiscoverBusinesses(data.map(t => {
+          const parsedCoords = parseCoordsFromMapUrl(t.map_url);
+          return {
+            id: t.slug || t.id,
+            realId: t.id,
+            name: t.name,
+            professional: t.professional_name || 'Personal Principal',
+            title: t.professional_title || 'Servicios',
+            logo: t.logo_url || t.logo || '/logo-myturn.png',
+            coverUrl: t.cover_url || undefined,
+            address: t.address || undefined,
+            brandColor: t.color || '#f59e0b',
+            latitude: typeof t.latitude === 'number' ? t.latitude : (parsedCoords?.lat ?? null),
+            longitude: typeof t.longitude === 'number' ? t.longitude : (parsedCoords?.lng ?? null),
+            rating: Number(t.rating_value || 5.0),
+            lastVisit: 'Sugerido',
+            category: t.category,
+            industry: t.industry,
+            isFeatured: Boolean(t.is_featured),
+            featuredBadge: t.featured_badge || 'DESTACADO'
+          };
+        }));
       }
     } catch (err) {
       console.warn('Error fetching discover businesses:', err);
@@ -343,21 +383,43 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
   const allBusinesses = [
     ...savedBusinesses.map(b => ({ ...b, isSaved: true })),
     ...discoverBusinesses.filter(d => !savedBusinesses.some(s => s.realId === d.realId)).map(d => ({ ...d, isSaved: false }))
-  ].filter(biz => {
-    if (!matchesCategoryFilter(biz, selectedCategory)) return false;
-    
-    if (!searchTerm) return true;
-    const term = searchTerm.toLowerCase().trim();
-    return biz.name.toLowerCase().includes(term) || 
-           biz.professional.toLowerCase().includes(term) ||
-           biz.title.toLowerCase().includes(term);
-  }).sort((a, b) => {
-    if (a.isFavorite && !b.isFavorite) return -1;
-    if (!a.isFavorite && b.isFavorite) return 1;
-    if (a.isFeatured && !b.isFeatured) return -1;
-    if (!a.isFeatured && b.isFeatured) return 1;
-    return 0;
-  });
+  ]
+    .map((biz) => {
+      const distanceKm =
+        userLocation && typeof biz.latitude === 'number' && typeof biz.longitude === 'number'
+          ? calculateDistanceKm(userLocation.lat, userLocation.lng, biz.latitude, biz.longitude)
+          : null;
+      return { ...biz, distanceKm };
+    })
+    .filter(biz => {
+      if (!matchesCategoryFilter(biz, selectedCategory)) return false;
+
+      if (userLocation && maxRadiusKm !== null) {
+        if (biz.distanceKm === null || biz.distanceKm > maxRadiusKm) return false;
+      }
+
+      if (!searchTerm) return true;
+      const term = searchTerm.toLowerCase().trim();
+      return (
+        biz.name.toLowerCase().includes(term) ||
+        biz.professional.toLowerCase().includes(term) ||
+        biz.title.toLowerCase().includes(term) ||
+        (biz.address ? biz.address.toLowerCase().includes(term) : false)
+      );
+    })
+    .sort((a, b) => {
+      // When user activates GPS "Cerca de mí", prioritize nearest businesses first
+      if (userLocation) {
+        const da = a.distanceKm ?? Number.POSITIVE_INFINITY;
+        const db = b.distanceKm ?? Number.POSITIVE_INFINITY;
+        if (da !== db) return da - db;
+      }
+      if (a.isFavorite && !b.isFavorite) return -1;
+      if (!a.isFavorite && b.isFavorite) return 1;
+      if (a.isFeatured && !b.isFeatured) return -1;
+      if (!a.isFeatured && b.isFeatured) return 1;
+      return 0;
+    });
 
   const featuredBusinesses = allBusinesses.filter(b => b.isFeatured);
 
@@ -489,7 +551,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
                 type="text" 
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Busca por nombre o palabra clave..." 
+                placeholder="Busca por nombre, sector o ciudad..." 
                 style={{ width: '100%', padding: '1.25rem 1rem 1.25rem 3rem', borderRadius: 'var(--radius-lg)', background: 'var(--surface)', border: 'none', color: 'var(--text)', boxShadow: 'var(--shadow-flat)', fontSize: '0.9rem' }}
               />
             </div>
@@ -500,6 +562,76 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
             >
               <QrCode size={24} />
             </button>
+          </div>
+
+          {/* Geolocation Bar: "Cerca de mí" + Radius Filter */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (userLocation) {
+                  setUserLocation(null);
+                  setLocationError(null);
+                } else {
+                  handleRequestLocation();
+                }
+              }}
+              disabled={isLocating}
+              style={{
+                padding: '0.42rem 0.85rem',
+                borderRadius: '999px',
+                border: userLocation ? '1px solid #10b981' : '1px solid rgba(245,158,11,0.45)',
+                background: userLocation ? 'rgba(16,185,129,0.16)' : 'rgba(9,9,11,0.55)',
+                color: userLocation ? '#34d399' : '#fbbf24',
+                fontSize: '0.73rem',
+                fontWeight: 800,
+                cursor: isLocating ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem'
+              }}
+            >
+              {isLocating ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <Navigation size={13} />
+              )}
+              {isLocating ? 'Ubicando...' : userLocation ? 'Cerca de mí activo' : 'Negocios cerca de mí'}
+              {userLocation && <X size={12} />}
+            </button>
+
+            {userLocation && (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                {([5, 15, 30, null] as const).map((rad) => {
+                  const active = maxRadiusKm === rad;
+                  return (
+                    <button
+                      key={String(rad)}
+                      type="button"
+                      onClick={() => setMaxRadiusKm(rad)}
+                      style={{
+                        padding: '0.35rem 0.65rem',
+                        borderRadius: '999px',
+                        border: active ? '1px solid var(--primary)' : '1px solid rgba(255,255,255,0.12)',
+                        background: active ? 'var(--primary)' : 'rgba(9,9,11,0.55)',
+                        color: active ? '#09090b' : '#d4d4d8',
+                        fontSize: '0.68rem',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {rad === null ? 'Todos' : `< ${rad} km`}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {locationError && (
+              <span style={{ fontSize: '0.68rem', color: '#fca5a5', fontWeight: 600 }}>
+                {locationError}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -793,6 +925,11 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
                         }}
                       >
                         <MapPin size={11} color="#fbbf24" style={{ flexShrink: 0 }} />
+                        {typeof biz.distanceKm === 'number' && (
+                          <span style={{ color: '#34d399', fontWeight: 800, flexShrink: 0 }}>
+                            A {formatDistance(biz.distanceKm)} •
+                          </span>
+                        )}
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {biz.address || biz.industry || biz.professional}
                         </span>
@@ -837,8 +974,26 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
           {allBusinesses.length === 0 ? (
             <div style={{ gridColumn: '1 / -1', padding: '3rem 1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
               <Search size={40} style={{ opacity: 0.2, marginBottom: '1rem' }} />
-              <p style={{ fontWeight: 700 }}>No encontramos lo que buscas</p>
-              <p style={{ fontSize: '0.8rem' }}>Prueba con otra palabra o categoría</p>
+              <p style={{ fontWeight: 700 }}>
+                {userLocation && maxRadiusKm !== null
+                  ? `No hay negocios con GPS registrado a menos de ${maxRadiusKm} km`
+                  : 'No encontramos lo que buscas'}
+              </p>
+              <p style={{ fontSize: '0.8rem', marginBottom: '1rem' }}>
+                {userLocation && maxRadiusKm !== null
+                  ? 'Amplía el radio o mira todos los negocios disponibles'
+                  : 'Prueba con otra palabra o categoría'}
+              </p>
+              {userLocation && maxRadiusKm !== null && (
+                <button
+                  type="button"
+                  onClick={() => setMaxRadiusKm(null)}
+                  className="btn btn-primary"
+                  style={{ padding: '0.55rem 1.1rem', fontSize: '0.78rem', fontWeight: 800 }}
+                >
+                  Ver todos los negocios
+                </button>
+              )}
             </div>
           ) : (
             allBusinesses.map(biz => {
@@ -1076,6 +1231,11 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
                         }}
                       >
                         <MapPin size={11} color="#fbbf24" style={{ flexShrink: 0 }} />
+                        {typeof biz.distanceKm === 'number' && (
+                          <span style={{ color: '#34d399', fontWeight: 800, flexShrink: 0 }}>
+                            A {formatDistance(biz.distanceKm)} •
+                          </span>
+                        )}
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {biz.address || biz.professional}
                         </span>

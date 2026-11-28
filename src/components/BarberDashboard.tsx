@@ -1151,11 +1151,6 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
       return;
     }
 
-    if (tabId === 'finance' && subscription?.plan === 'Free') {
-      setShowUpgradeModal(true);
-      return;
-    }
-    
     if (tabId === 'staff' && !['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '')) {
       setShowUpgradeModal(true);
       return;
@@ -1226,7 +1221,7 @@ const getPlanCapabilities = (planName: string) => {
       if (plan?.capabilities) return plan.capabilities;
     }
   } catch (e) {}
-  return { maxAppointments: planName === 'Free' ? 50 : (planName === 'Professional' ? 300 : 'Unlimited') };
+  return { maxAppointments: 'Unlimited' as const };
 };
 
   const addWalkIn = async (e: React.FormEvent) => {
@@ -2678,7 +2673,6 @@ const getPlanCapabilities = (planName: string) => {
             >
               <Wallet size={18} />
               <span>Finanzas</span>
-              {subscription?.plan === 'Free' && <Lock size={12} style={{marginLeft: '4px'}} />}
             </button>
           )}
           {isOwnerOrAdmin && (
@@ -3939,10 +3933,9 @@ const getPlanCapabilities = (planName: string) => {
             <button 
               onClick={() => handleTabClick('finance')}
               className={`btn ${activeTab === 'finance' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'space-between', padding: '0.8rem 1.25rem', color: subscription?.plan === 'Free' ? 'var(--text-muted)' : activeTab === 'finance' ? 'black' : 'var(--text)' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'flex-start', padding: '0.8rem 1.25rem', color: activeTab === 'finance' ? 'black' : 'var(--text)' }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><CreditCard size={20} /> Finanzas</div>
-              {subscription?.plan === 'Free' && <Lock size={16} />}
             </button>
           )}
           {isOwnerOrAdmin && (
