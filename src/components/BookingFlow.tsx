@@ -175,15 +175,17 @@ export const BookingFlow: React.FC<{
         if (tenant.custom_form_config) setCustomFormConfig(tenant.custom_form_config);
       }
 
-      // 2. Fetch Staff
+      // 2. Fetch Staff (exclude receptionists/secretaries who only manage front desk)
       const { data: stData } = await supabase.from('staff_members').select('*').eq('tenant_id', tenantId);
       if (stData) {
-        const staff = stData.map(st => ({ 
-          id: st.id, 
-          name: st.name, 
-          role: st.role || 'Profesional',
-          imageUrl: st.image_url 
-        }));
+        const staff = stData
+          .filter((st: any) => st.access_role !== 'receptionist' && st.is_active !== false)
+          .map(st => ({ 
+            id: st.id, 
+            name: st.name, 
+            role: st.role || 'Profesional',
+            imageUrl: st.image_url 
+          }));
 
         if (staff.length === 1) {
           // If only one pro, don't show "Any available" and auto-select

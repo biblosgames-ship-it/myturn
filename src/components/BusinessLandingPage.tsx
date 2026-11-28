@@ -9,10 +9,7 @@ import {
   QrCode,
   Sparkles,
   ShieldCheck,
-  Smartphone,
   Timer,
-  TrendingUp,
-  Users,
   MessageCircle,
   Calendar,
   Wallet,
@@ -21,7 +18,6 @@ import {
   Play,
   X,
   Zap,
-  Star,
   Store,
   Send,
   Loader2
@@ -29,10 +25,10 @@ import {
 import { supabase } from '../lib/supabase';
 import {
   BUSINESS_NICHE_PRESETS,
-  slugifyBusinessName,
   getPresetById
 } from '../lib/businessPresets';
 import { NicheIcon } from './ui/NicheIcon';
+import { InteractiveLiveDemo } from './InteractiveLiveDemo';
 
 interface BusinessLandingPageProps {
   onStartFreeTrial: (prefill?: { businessName?: string; nicheId?: string }) => void;
@@ -45,18 +41,16 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
   onLoginExisting,
   onViewDirectory
 }) => {
-  // Interactive Hero Live Simulator State
+  // Niche state
   const [selectedNicheId, setSelectedNicheId] = useState<string>('barberia');
-  const [previewName, setPreviewName] = useState<string>('');
-  const [liveSeconds, setLiveSeconds] = useState<number>(14 * 60 + 28);
-  const [demoBookedService, setDemoBookedService] = useState<string | null>(null);
 
-  // Interactive Time-Saved Calculator State (Principle #5)
+  // Interactive Time-Saved Calculator State (Principle #5 — Dominican Pesos RD$)
   const [dailyClients, setDailyClients] = useState<number>(14);
-  const [avgTicket, setAvgTicket] = useState<number>(15);
+  const [avgTicket, setAvgTicket] = useState<number>(500);
 
-  // FAQ State
+  // FAQ & Pricing Billing Cycle State
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
 
   // Demo Request Modal State
   const [showDemoModal, setShowDemoModal] = useState<boolean>(false);
@@ -70,22 +64,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
   const [demoSubmitted, setDemoSubmitted] = useState(false);
 
   const activePreset = getPresetById(selectedNicheId);
-  const displayBusinessName = previewName.trim() || activePreset.defaultBusinessName;
-  const previewSlug = slugifyBusinessName(displayBusinessName) || 'tu-negocio';
-
-  // Live ticking countdown in the hero simulator so visitors SEE the unique live queue
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setLiveSeconds((prev) => (prev > 60 ? prev - 1 : 18 * 60 + 45));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
+  const displayBusinessName = activePreset.defaultBusinessName;
 
   // Honest, realistic ROI calculations (26 working days/month, ~4 min WhatsApp back-and-forth per client)
   const workDaysPerMonth = 26;
@@ -132,19 +111,19 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
   const faqs = [
     {
       q: '¿Tengo que poner tarjeta de crédito para el mes gratis?',
-      a: 'No. Cero tarjetas y cero cobros automáticos. Creas tu negocio en 2 minutos, usas el Plan Profesional completo por 30 días y tú decides al final si quieres continuar o pasarte al Plan Free ($0).'
+      a: 'No. Cero tarjetas y cero cobros automáticos. Creas tu negocio en 2 minutos, disfrutas 30 días gratis con citas ilimitadas y al final tú decides si continúas con el Plan Profesional (RD$500/mes) o Multiusuario (RD$400/mes por profesional), o cancelas con un clic.'
     },
     {
       q: '¿Mis clientes tienen que descargar alguna aplicación?',
-      a: 'No. Tu cliente solo abre tu enlace (por ejemplo miturno.me/tu-barberia) desde WhatsApp, Instagram o escaneando el QR en tu local, y reserva en 15 segundos desde su navegador.'
+      a: 'No. Tu cliente solo abre tu enlace (por ejemplo miturno.me/tu-negocio) desde WhatsApp, Instagram o escaneando el QR en tu local, y reserva en 15 segundos desde su navegador.'
     },
     {
       q: 'No soy bueno con la tecnología, ¿podré configurarlo solo?',
-      a: 'Sí. Lo diseñamos para que un barbero o dueño novato lo deje listo en menos de 2 minutos: te cargamos los servicios típicos de tu rubro, solo ajustas tus precios, eliges tu horario en 2 toques y compartes tu link por WhatsApp.'
+      a: 'Sí. Lo diseñamos para que cualquier profesional o dueño sin experiencia técnica lo deje listo en menos de 2 minutos: te cargamos los servicios típicos de tu rubro, solo ajustas tus precios, eliges tu horario en 2 toques y compartes tu link por WhatsApp.'
     },
     {
       q: '¿Por qué es más económico que otras plataformas?',
-      a: 'Preferimos un precio justo y bajo que te permita ganar dinero y quedarte años con nosotros, en lugar de cobrarte caro o quitarte comisión por cada cliente que atiendes. Con 1 solo corte al mes ya se paga solo.'
+      a: 'Preferimos un precio justo y bajo que te permita ganar dinero y quedarte años con nosotros, en lugar de cobrarte caro o quitarte comisión por cada cliente que atiendes. Con 1 sola cita al mes ya se paga solo.'
     }
   ];
 
@@ -271,7 +250,6 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             <button
               onClick={() =>
                 onStartFreeTrial({
-                  businessName: previewName.trim() || undefined,
                   nicheId: selectedNicheId
                 })
               }
@@ -312,14 +290,14 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
 
             <h1
               style={{
-                fontSize: 'clamp(2.15rem, 4.4vw, 3.5rem)',
+                fontSize: 'clamp(1.95rem, 3.6vw, 2.95rem)',
                 fontWeight: 900,
-                lineHeight: 1.08,
+                lineHeight: 1.12,
                 marginBottom: '1.25rem',
                 color: '#ffffff'
               }}
             >
-              Deja de contestar WhatsApp entre clientes.{' '}
+              Deja de escribir WhatsApp entre cliente y cliente o hacer listas en el cuaderno.{' '}
               <span
                 style={{
                   background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 65%, #fde68a 100%)',
@@ -327,20 +305,23 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                   WebkitTextFillColor: 'transparent'
                 }}
               >
-                Que reserven solos.
+                Que tus clientes reserven solos y de forma automática.
               </span>
             </h1>
 
             <p
               style={{
-                fontSize: '1.08rem',
+                fontSize: '1.05rem',
                 color: '#a1a1aa',
                 lineHeight: 1.65,
                 marginBottom: '2rem',
-                maxWidth: '540px'
+                maxWidth: '550px'
               }}
             >
-              Tu propia página de citas, <strong style={{ color: '#fafafa' }}>fila en vivo cronometrada</strong> y control de caja listos en <strong style={{ color: '#fafafa' }}>2 minutos</strong>. Sin descargas para tus clientes y sin promesas vacías: pruébalo gratis un mes entero y decide con hechos.
+              Mi Turno te ofrece tu propia página de citas,{' '}
+              <strong style={{ color: '#fafafa' }}>fila en vivo cronometrada</strong> y{' '}
+              <strong style={{ color: '#fafafa' }}>control de caja y tienda</strong> listos para trabajar en{' '}
+              <strong style={{ color: '#fafafa' }}>2 minutos</strong>. Sin complicaciones para tus clientes y sin promesas vacías: pruébalo gratis un mes entero y decide cuando veas los hechos.
             </p>
 
             {/* Primary & Secondary Funnel CTAs */}
@@ -348,7 +329,6 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               <button
                 onClick={() =>
                   onStartFreeTrial({
-                    businessName: previewName.trim() || undefined,
                     nicheId: selectedNicheId
                   })
                 }
@@ -392,323 +372,142 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Live Interactive Product Proof ("No prometas, muestra el producto") */}
-          <div style={{ position: 'relative' }}>
-            <div
-              className="landing-glass-card"
+          {/* Right Column: Dual-Mode Interactive Real Case Simulator (Soy Cliente / Soy Profesional) */}
+          <InteractiveLiveDemo
+            onCreateOwnBusiness={() =>
+              onStartFreeTrial({
+                nicheId: selectedNicheId
+              })
+            }
+          />
+        </div>
+      </section>
+
+      {/* ====================================================================
+          SECTION 1B: CINEMATIC IN-SHOP SHOWCASE BANNER
+         ==================================================================== */}
+      <section className="landing-section" style={{ paddingTop: '0.5rem', paddingBottom: '3.25rem' }}>
+        <div
+          style={{
+            position: 'relative',
+            borderRadius: '26px',
+            overflow: 'hidden',
+            minHeight: 'clamp(280px, 36vw, 420px)',
+            border: '1px solid rgba(245, 158, 11, 0.28)',
+            boxShadow: '0 30px 75px -25px rgba(0, 0, 0, 0.85), 0 0 40px -20px rgba(245, 158, 11, 0.2)',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between'
+          }}
+        >
+          <img
+            src="/myturn-local-showcase.jpg"
+            alt="MyTurn funcionando en pantalla dentro del local mientras el profesional atiende a su cliente"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              objectPosition: 'center'
+            }}
+          />
+
+          {/* Subtle Atmospheric Gradient Overlay: keeps tablet & professional crisp while ensuring readable copy */}
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background:
+                'linear-gradient(180deg, rgba(9,9,11,0.22) 0%, rgba(9,9,11,0.3) 42%, rgba(9,9,11,0.92) 100%)'
+            }}
+          />
+
+          {/* Top Floating Glass Pill */}
+          <div style={{ position: 'relative', zIndex: 2, padding: 'clamp(1rem, 2.5vw, 1.5rem)' }}>
+            <span
               style={{
-                padding: '1.35rem',
-                borderColor: 'rgba(245, 158, 11, 0.25)',
-                boxShadow: '0 30px 70px -25px rgba(0,0,0,0.85), 0 0 50px -20px rgba(245, 158, 11, 0.22)'
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.35rem 0.85rem',
+                borderRadius: '999px',
+                background: 'rgba(9, 9, 11, 0.72)',
+                backdropFilter: 'blur(10px)',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                color: '#fbbf24',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase'
               }}
             >
-              {/* Interactive Customizer Bar */}
-              <div style={{ marginBottom: '1rem' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: '0.5rem'
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 800,
-                      color: '#f59e0b',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.06em'
-                    }}
-                  >
-                    ✨ Pruébalo ahora con el nombre de tu negocio
-                  </span>
-                  <span
-                    style={{
-                      fontSize: '0.7rem',
-                      color: '#10b981',
-                      fontWeight: 700,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.3rem'
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: '7px',
-                        height: '7px',
-                        borderRadius: '50%',
-                        background: '#10b981',
-                        display: 'inline-block'
-                      }}
-                    />
-                    VISTA EN VIVO
-                  </span>
-                </div>
+              <Sparkles size={13} /> Celular • Tablet • Pantalla en tu local
+            </span>
+          </div>
 
-                <input
-                  type="text"
-                  value={previewName}
-                  onChange={(e) => setPreviewName(e.target.value)}
-                  placeholder={`Ej: ${activePreset.defaultBusinessName}`}
-                  style={{
-                    width: '100%',
-                    padding: '0.75rem 1rem',
-                    borderRadius: '12px',
-                    background: '#09090b',
-                    border: '1px solid rgba(255,255,255,0.14)',
-                    color: '#ffffff',
-                    fontSize: '0.9rem',
-                    fontWeight: 600,
-                    outline: 'none'
-                  }}
-                />
-
-                {/* Niche Quick Pills */}
-                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
-                  {BUSINESS_NICHE_PRESETS.slice(0, 4).map((niche) => {
-                    const active = niche.id === selectedNicheId;
-                    return (
-                      <button
-                        key={niche.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedNicheId(niche.id);
-                          setDemoBookedService(null);
-                        }}
-                        style={{
-                          padding: '0.35rem 0.72rem',
-                          borderRadius: '999px',
-                          border: active
-                            ? '1px solid #f59e0b'
-                            : '1px solid rgba(255,255,255,0.1)',
-                          background: active
-                            ? 'rgba(245, 158, 11, 0.16)'
-                            : 'rgba(255,255,255,0.03)',
-                          color: active ? '#fbbf24' : '#a1a1aa',
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.38rem'
-                        }}
-                      >
-                        <NicheIcon name={niche.icon} size={13} color={active ? '#fbbf24' : '#a1a1aa'} />
-                        <span>{niche.shortLabel}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Simulated Real MyTurn Client Screen */}
-              <div
+          {/* Bottom Cinematic Headline & Subtitle */}
+          <div
+            style={{
+              position: 'relative',
+              zIndex: 2,
+              padding: 'clamp(1.25rem, 3.2vw, 2.25rem)',
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              gap: '1.25rem',
+              flexWrap: 'wrap'
+            }}
+          >
+            <div style={{ maxWidth: '720px' }}>
+              <h2
                 style={{
-                  background: '#09090b',
-                  border: '1px solid rgba(255,255,255,0.09)',
-                  borderRadius: '18px',
-                  padding: '1.1rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.85rem'
+                  fontSize: 'clamp(1.45rem, 3vw, 2.35rem)',
+                  fontWeight: 900,
+                  lineHeight: 1.12,
+                  color: '#ffffff',
+                  margin: '0 0 0.55rem 0',
+                  textShadow: '0 2px 18px rgba(0,0,0,0.65)'
                 }}
               >
-                {/* Fake URL Browser Bar */}
-                <div
+                Tus manos en tu cliente.{' '}
+                <span
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: '10px',
-                    background: 'rgba(255,255,255,0.04)',
-                    fontSize: '0.73rem',
-                    color: '#a1a1aa'
+                    background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 65%, #fde68a 100%)',
+                    WebkitBackgroundClip: 'text',
+                    WebkitTextFillColor: 'transparent'
                   }}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    🔒 miturno.me/<strong style={{ color: '#fbbf24' }}>{previewSlug}</strong>
-                  </span>
-                  <span
-                    style={{
-                      background: 'rgba(16,185,129,0.14)',
-                      color: '#34d399',
-                      fontWeight: 800,
-                      fontSize: '0.65rem',
-                      padding: '0.15rem 0.45rem',
-                      borderRadius: '999px'
-                    }}
-                  >
-                    ABIERTO
-                  </span>
-                </div>
-
-                {/* Business Header inside Phone */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                  <div
-                    style={{
-                      width: '48px',
-                      height: '48px',
-                      borderRadius: '14px',
-                      background: 'linear-gradient(135deg, rgba(245,158,11,0.22), rgba(245,158,11,0.06))',
-                      border: '1.5px solid rgba(245,158,11,0.5)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#fbbf24',
-                      flexShrink: 0
-                    }}
-                  >
-                    <NicheIcon name={activePreset.icon} size={22} color="#fbbf24" />
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontWeight: 900,
-                        fontSize: '1rem',
-                        color: '#ffffff',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis'
-                      }}
-                    >
-                      {displayBusinessName}
-                    </div>
-                    <div style={{ fontSize: '0.74rem', color: '#a1a1aa', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <Star size={12} fill="#f59e0b" color="#f59e0b" /> 5.0 • {activePreset.defaultSlogan}
-                    </div>
-                  </div>
-                </div>
-
-                {/* UNIQUE FEATURE: Live Cronometrated Queue Preview */}
-                <div
-                  style={{
-                    background: 'linear-gradient(135deg, rgba(16,185,129,0.1) 0%, rgba(24,24,27,0.8) 100%)',
-                    border: '1px solid rgba(16,185,129,0.28)',
-                    borderRadius: '13px',
-                    padding: '0.75rem 0.9rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem'
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#34d399', letterSpacing: '0.04em' }}>
-                      COLA EN VIVO • EN ATENCIÓN
-                    </div>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ffffff', marginTop: '0.15rem' }}>
-                      Turno #1 en curso • 2 en espera
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      background: 'rgba(9,9,11,0.8)',
-                      border: '1px solid rgba(16,185,129,0.35)',
-                      padding: '0.4rem 0.65rem',
-                      borderRadius: '10px',
-                      fontFamily: 'monospace',
-                      fontSize: '0.92rem',
-                      fontWeight: 900,
-                      color: '#34d399',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem'
-                    }}
-                  >
-                    <Timer size={14} /> {formatTimer(liveSeconds)}
-                  </div>
-                </div>
-
-                {/* Clickable Sample Services */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                  <div style={{ fontSize: '0.7rem', color: '#71717a', fontWeight: 700, textTransform: 'uppercase' }}>
-                    Toca un servicio para probar la reserva rápida:
-                  </div>
-                  {activePreset.services.slice(0, 3).map((srv) => {
-                    const isBooked = demoBookedService === srv.name;
-                    return (
-                      <button
-                        key={srv.name}
-                        type="button"
-                        onClick={() => setDemoBookedService(srv.name)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '0.65rem 0.85rem',
-                          borderRadius: '11px',
-                          background: isBooked ? 'rgba(245,158,11,0.14)' : 'rgba(255,255,255,0.03)',
-                          border: isBooked
-                            ? '1px solid #f59e0b'
-                            : '1px solid rgba(255,255,255,0.07)',
-                          color: '#fafafa',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          transition: 'all 0.2s'
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontSize: '0.84rem', fontWeight: 700 }}>{srv.name}</div>
-                          <div style={{ fontSize: '0.7rem', color: '#a1a1aa' }}>{srv.duration} min</div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ fontWeight: 900, fontSize: '0.88rem', color: '#fbbf24' }}>
-                            ${srv.price}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '0.7rem',
-                              fontWeight: 800,
-                              padding: '0.25rem 0.55rem',
-                              borderRadius: '8px',
-                              background: isBooked ? '#10b981' : '#f59e0b',
-                              color: '#09090b'
-                            }}
-                          >
-                            {isBooked ? '✓ Reservado' : 'Reservar'}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {demoBookedService && (
-                  <div
-                    className="animate-fade-in"
-                    style={{
-                      padding: '0.65rem 0.85rem',
-                      borderRadius: '10px',
-                      background: 'rgba(16, 185, 129, 0.12)',
-                      border: '1px solid rgba(16, 185, 129, 0.3)',
-                      fontSize: '0.76rem',
-                      color: '#6ee7b7',
-                      fontWeight: 600
-                    }}
-                  >
-                    ✓ Así de rápido reservan tus clientes <strong>{demoBookedService}</strong> sin escribirte por WhatsApp.
-                  </div>
-                )}
-              </div>
-
-              {/* Direct Handoff Button from Live Preview */}
-              <button
-                type="button"
-                onClick={() =>
-                  onStartFreeTrial({
-                    businessName: previewName.trim() || activePreset.defaultBusinessName,
-                    nicheId: selectedNicheId
-                  })
-                }
-                className="landing-cta-primary"
-                style={{ width: '100%', padding: '0.9rem 1rem', marginTop: '1rem', fontSize: '0.92rem' }}
+                  Tu agenda en piloto automático.
+                </span>
+              </h2>
+              <p
+                style={{
+                  fontSize: 'clamp(0.9rem, 1.4vw, 1.04rem)',
+                  color: '#e4e4e7',
+                  lineHeight: 1.55,
+                  margin: 0,
+                  maxWidth: '620px'
+                }}
               >
-                Crear "{displayBusinessName}" gratis ahora
-                <ArrowRight size={17} />
-              </button>
+                Úsalo desde tu celular, tablet o pantalla en tu local — sin cuadernos ni interrupciones.
+              </p>
             </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onStartFreeTrial({
+                  nicheId: selectedNicheId
+                })
+              }
+              className="landing-cta-primary"
+              style={{ padding: '0.85rem 1.45rem', fontSize: '0.9rem', flexShrink: 0 }}
+            >
+              Pruébalo 30 días gratis
+              <ArrowRight size={16} />
+            </button>
           </div>
         </div>
       </section>
@@ -873,7 +672,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                   }}
                 >
                   <span>4 (empezando)</span>
-                  <span>20 (agenda llena)</span>
+                  <span>22 (agenda llena)</span>
                   <span>40 (equipo)</span>
                 </div>
               </div>
@@ -889,33 +688,64 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                   }}
                 >
                   <label style={{ fontSize: '0.88rem', fontWeight: 700, color: '#e4e4e7' }}>
-                    Precio promedio de tu servicio (USD)
+                    Precio promedio de tu servicio (RD$)
                   </label>
                   <span style={{ fontSize: '1.35rem', fontWeight: 900, color: '#fbbf24' }}>
-                    ${avgTicket}
+                    RD${avgTicket.toLocaleString('es-DO')}
                   </span>
                 </div>
                 <input
                   type="range"
-                  min={5}
-                  max={100}
-                  step={1}
+                  min={250}
+                  max={2000}
+                  step={50}
                   value={avgTicket}
                   onChange={(e) => setAvgTicket(Number(e.target.value))}
                   className="myturn-slider"
                 />
                 <div
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
+                    position: 'relative',
+                    height: '1.25rem',
                     fontSize: '0.72rem',
                     color: '#71717a',
                     marginTop: '0.35rem'
                   }}
                 >
-                  <span>$5</span>
-                  <span>$25</span>
-                  <span>$100</span>
+                  {[250, 500, 1000, 1500, 2000].map((tick) => {
+                    const ratio = (tick - 250) / (2000 - 250);
+                    const isFirst = tick === 250;
+                    const isLast = tick === 2000;
+                    const isCurrent = avgTicket === tick;
+                    return (
+                      <button
+                        key={tick}
+                        type="button"
+                        onClick={() => setAvgTicket(tick)}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: isFirst
+                            ? 0
+                            : isLast
+                            ? undefined
+                            : `calc(12px + (100% - 24px) * ${ratio})`,
+                          right: isLast ? 0 : undefined,
+                          transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: 'inherit',
+                          fontWeight: isCurrent ? 800 : 500,
+                          color: isCurrent ? '#fbbf24' : '#71717a',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        RD${tick.toLocaleString('es-DO')}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -980,8 +810,8 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                   <div style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 700 }}>
                     CITAS FUERA DE HORARIO
                   </div>
-                  <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#34d399', marginTop: '0.2rem' }}>
-                    +${extraRevenueEstimate}
+                  <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#34d399', marginTop: '0.2rem' }}>
+                    +RD${extraRevenueEstimate.toLocaleString('es-DO')}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: '#a1a1aa' }}>
                     ~{extraAfterHoursMonthly} clientes reservando de noche
@@ -992,7 +822,6 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               <button
                 onClick={() =>
                   onStartFreeTrial({
-                    businessName: previewName.trim() || undefined,
                     nicheId: selectedNicheId
                   })
                 }
@@ -1075,7 +904,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               2. Tu Link Propio + Cartel QR Listo
             </h3>
             <p style={{ fontSize: '0.9rem', color: '#a1a1aa', lineHeight: 1.6, margin: 0 }}>
-              Sin obligar a tus clientes a descargar apps ni mostrarles a tu competencia al lado. Pegas tu link en Instagram/WhatsApp o imprimes tu Cartel QR para el espejo y listo.
+              Sin obligar a tus clientes a descargar apps ni mostrarles a tu competencia al lado. Pegas tu link en Instagram o WhatsApp, o imprimes tu Cartel QR para tu recepción, mostrador o espacio de atención y listo.
             </p>
           </div>
 
@@ -1100,7 +929,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               3. Todo Tu Negocio en Una Pantalla
             </h3>
             <p style={{ fontSize: '0.9rem', color: '#a1a1aa', lineHeight: 1.6, margin: 0 }}>
-              Agenda, turnos en vivo, cobros diarios, cálculo automático de comisiones por barbero, inventario, CRM de clientes y promociones. Sin pagar 4 herramientas distintas.
+              Agenda, turnos en vivo, cobros diarios, cálculo automático de comisiones por profesional, inventario, CRM de clientes y promociones. Sin pagar 4 herramientas distintas.
             </p>
           </div>
         </div>
@@ -1139,8 +968,8 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               {
                 step: '01',
                 time: '30 seg',
-                title: 'Pon el nombre de tu negocio',
-                desc: 'Entras con Google o correo, eliges tu rubro y automáticamente creamos tu enlace único miturno.me/tu-negocio.',
+                title: 'Pon el nombre y el logo de tu negocio',
+                desc: 'Entras con Google o correo, eliges tu rubro, subes tu logo y automáticamente creamos tu enlace único miturno.me/tu-negocio.',
                 icon: <Store size={20} color="#fbbf24" />
               },
               {
@@ -1191,7 +1020,6 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             <button
               onClick={() =>
                 onStartFreeTrial({
-                  businessName: previewName.trim() || undefined,
                   nicheId: selectedNicheId
                 })
               }
@@ -1209,7 +1037,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
           SECTION 6: LOW-FRICTION TRANSPARENT PRICING (Principle #11: Precio bajo y retención)
          ==================================================================== */}
       <section id="precios" className="landing-section">
-        <div style={{ textAlign: 'center', maxWidth: '700px', margin: '0 auto 3rem' }}>
+        <div style={{ textAlign: 'center', maxWidth: '720px', margin: '0 auto 2.25rem' }}>
           <span
             style={{
               fontSize: '0.75rem',
@@ -1219,36 +1047,100 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               letterSpacing: '0.08em'
             }}
           >
-            Precio justo para quedarte años
+            Precio justo para quedarte años • Pesos Dominicanos (RD$)
           </span>
           <h2 style={{ fontSize: 'clamp(1.75rem, 3.4vw, 2.55rem)', fontWeight: 900, marginTop: '0.5rem', marginBottom: '0.75rem' }}>
-            Empieza con 1 mes gratis. Después, cuesta menos que un solo corte.
+            Empieza con 1 mes gratis sin límites. Después, cuesta menos que una sola cita.
           </h2>
-          <p style={{ color: '#a1a1aa', fontSize: '0.98rem' }}>
-            Sin comisiones por reserva, sin contratos forzosos. Si no te ahorra horas cada semana, sigues gratis o cancelas con un clic.
+          <p style={{ color: '#a1a1aa', fontSize: '0.98rem', marginBottom: '1.5rem' }}>
+            Sin comisiones por reserva, sin contratos forzosos y sin tope de citas en tu mes gratis. Si pagas el año completo, te regalamos 1 mes.
           </p>
+
+          {/* Mensual / Anual (1 mes gratis) Switcher */}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              padding: '0.35rem',
+              borderRadius: '999px',
+              background: '#141418',
+              border: '1px solid rgba(255,255,255,0.1)'
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setBillingCycle('monthly')}
+              style={{
+                padding: '0.55rem 1.2rem',
+                borderRadius: '999px',
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '0.84rem',
+                fontWeight: 800,
+                background: billingCycle === 'monthly' ? '#f59e0b' : 'transparent',
+                color: billingCycle === 'monthly' ? '#09090b' : '#a1a1aa',
+                transition: 'all 0.2s ease'
+              }}
+            >
+              Pago Mensual
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillingCycle('annual')}
+              style={{
+                padding: '0.55rem 1.2rem',
+                borderRadius: '999px',
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '0.84rem',
+                fontWeight: 800,
+                background: billingCycle === 'annual' ? '#f59e0b' : 'transparent',
+                color: billingCycle === 'annual' ? '#09090b' : '#e4e4e7',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                transition: 'all 0.2s ease'
+              }}
+            >
+              Pago Anual
+              <span
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 900,
+                  padding: '0.15rem 0.5rem',
+                  borderRadius: '999px',
+                  background: billingCycle === 'annual' ? '#09090b' : 'rgba(16,185,129,0.18)',
+                  color: billingCycle === 'annual' ? '#34d399' : '#34d399'
+                }}
+              >
+                1 MES GRATIS
+              </span>
+            </button>
+          </div>
         </div>
 
         <div className="landing-pricing-grid">
-          {/* Free Tier */}
+          {/* Free 30-Day Full Trial Tier (Option A) */}
           <div className="landing-glass-card" style={{ padding: '2rem', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#a1a1aa', textTransform: 'uppercase' }}>
-              Para Arrancar
+            <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#34d399', textTransform: 'uppercase' }}>
+              Para Comprobarlo Sin Riesgo
             </div>
-            <h3 style={{ fontSize: '1.45rem', fontWeight: 900, margin: '0.35rem 0' }}>Plan Free</h3>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.3rem', margin: '0.75rem 0 0.5rem' }}>
-              <span style={{ fontSize: '2.75rem', fontWeight: 900 }}>$0</span>
-              <span style={{ color: '#71717a', fontSize: '0.9rem' }}>/ siempre</span>
+            <h3 style={{ fontSize: '1.45rem', fontWeight: 900, margin: '0.35rem 0' }}>Prueba Gratis</h3>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.35rem', margin: '0.75rem 0 0.5rem' }}>
+              <span style={{ fontSize: '2.55rem', fontWeight: 900 }}>RD$0</span>
+              <span style={{ color: '#a1a1aa', fontSize: '0.9rem', fontWeight: 600 }}>/ 30 días</span>
             </div>
             <p style={{ fontSize: '0.86rem', color: '#a1a1aa', marginBottom: '1.5rem' }}>
-              Ideal si estás comenzando y quieres tu enlace de reservas profesional sin costo.
+              Un mes completo real sin límite de citas ni tarjeta de crédito. Al terminar, decides si continúas.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', flex: 1, marginBottom: '1.75rem' }}>
               {[
-                'Hasta 100 citas al mes',
-                'Tu enlace propio + Código QR',
-                '1 Profesional',
-                'Cola en vivo básica y chat'
+                'Citas ilimitadas durante los 30 días',
+                'Tu enlace propio + Cartel QR imprimible',
+                'Cola en vivo cronometrada y chat',
+                'Control de caja, tienda y reportes',
+                'Sin tarjeta ni cobros automáticos'
               ].map((feat) => (
                 <div key={feat} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.87rem', color: '#e4e4e7' }}>
                   <Check size={16} color="#10b981" /> {feat}
@@ -1260,11 +1152,11 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               className="landing-cta-secondary"
               style={{ width: '100%', padding: '0.9rem' }}
             >
-              Empezar gratis
+              Activar mi mes gratis
             </button>
           </div>
 
-          {/* Pro Tier — HERO OFFER */}
+          {/* Pro Tier — HERO OFFER (RD$500/mes or RD$5,500/año) */}
           <div
             className="landing-glass-card"
             style={{
@@ -1289,29 +1181,60 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                 borderRadius: '999px',
                 fontSize: '0.72rem',
                 fontWeight: 900,
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem'
               }}
             >
-              🎁 PRIMER MES $0 • EL MÁS ELEGIDO
+              <Sparkles size={12} /> PRIMER MES RD$0 • EL MÁS ELEGIDO
             </div>
 
             <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#fbbf24', textTransform: 'uppercase' }}>
-              Independiente / Barbero Pro
+              Profesional Independiente
             </div>
             <h3 style={{ fontSize: '1.45rem', fontWeight: 900, margin: '0.35rem 0' }}>Plan Profesional</h3>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.45rem', margin: '0.75rem 0 0.5rem' }}>
-              <span style={{ fontSize: '2.75rem', fontWeight: 900, color: '#ffffff' }}>$15</span>
-              <span style={{ color: '#a1a1aa', fontSize: '0.9rem' }}>/ mes</span>
-              <span style={{ color: '#71717a', fontSize: '0.85rem', textDecoration: 'line-through', marginLeft: '0.25rem' }}>
-                $29
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem', flexWrap: 'wrap', margin: '0.75rem 0 0.35rem' }}>
+              <span style={{ fontSize: '2.55rem', fontWeight: 900, color: '#ffffff' }}>
+                {billingCycle === 'annual' ? 'RD$5,500' : 'RD$500'}
               </span>
+              <span style={{ color: '#a1a1aa', fontSize: '0.9rem', fontWeight: 600 }}>
+                {billingCycle === 'annual' ? '/ año' : '/ mes'}
+              </span>
+              {billingCycle === 'annual' && (
+                <span style={{ color: '#71717a', fontSize: '0.84rem', textDecoration: 'line-through' }}>
+                  RD$6,000
+                </span>
+              )}
             </div>
+            {billingCycle === 'annual' ? (
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignSelf: 'flex-start',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  color: '#34d399',
+                  background: 'rgba(16,185,129,0.14)',
+                  border: '1px solid rgba(16,185,129,0.35)',
+                  padding: '0.2rem 0.6rem',
+                  borderRadius: '999px',
+                  marginBottom: '0.75rem'
+                }}
+              >
+                Pagas 11 meses, disfrutas 12 • Ahorras RD$500
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.74rem', color: '#a1a1aa', marginBottom: '0.75rem' }}>
+                O <strong style={{ color: '#34d399' }}>RD$5,500/año</strong> (1 mes gratis)
+              </div>
+            )}
             <p style={{ fontSize: '0.86rem', color: '#d4d4d8', marginBottom: '1.5rem' }}>
-              <strong style={{ color: '#34d399' }}>Hoy pagas $0 por 30 días.</strong> Después, se paga solo con 1 solo corte al mes.
+              <strong style={{ color: '#34d399' }}>Hoy pagas RD$0 por 30 días.</strong> Después, se paga solo con 1 sola cita al mes.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', flex: 1, marginBottom: '1.75rem' }}>
               {[
-                'Citas ilimitadas 24/7',
+                '1 Profesional • Citas ilimitadas 24/7',
                 'Cola en vivo cronometrada',
                 'Caja, ingresos y reportes financieros',
                 'Inventario y venta de productos',
@@ -1326,7 +1249,6 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             <button
               onClick={() =>
                 onStartFreeTrial({
-                  businessName: previewName.trim() || undefined,
                   nicheId: selectedNicheId
                 })
               }
@@ -1338,26 +1260,54 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             </button>
           </div>
 
-          {/* Multi-Pro Tier */}
+          {/* Multi-Pro Tier (RD$400/mes por profesional or RD$4,400/año por profesional) */}
           <div className="landing-glass-card" style={{ padding: '2rem', display: 'flex', flexDirection: 'column' }}>
             <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#a78bfa', textTransform: 'uppercase' }}>
-              Barberías y Salones con Equipo
+              Negocios y Locales con Equipo
             </div>
-            <h3 style={{ fontSize: '1.45rem', fontWeight: 900, margin: '0.35rem 0' }}>Plan Equipo</h3>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.45rem', margin: '0.75rem 0 0.5rem' }}>
-              <span style={{ fontSize: '2.75rem', fontWeight: 900 }}>$35</span>
-              <span style={{ color: '#71717a', fontSize: '0.9rem' }}>/ mes</span>
-              <span style={{ color: '#71717a', fontSize: '0.85rem', textDecoration: 'line-through', marginLeft: '0.25rem' }}>
-                $79
+            <h3 style={{ fontSize: '1.45rem', fontWeight: 900, margin: '0.35rem 0' }}>Plan Multiusuario</h3>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem', flexWrap: 'wrap', margin: '0.75rem 0 0.35rem' }}>
+              <span style={{ fontSize: '2.55rem', fontWeight: 900 }}>
+                {billingCycle === 'annual' ? 'RD$4,400' : 'RD$400'}
               </span>
+              <span style={{ color: '#a1a1aa', fontSize: '0.85rem', fontWeight: 600 }}>
+                {billingCycle === 'annual' ? '/ año por profesional' : '/ mes por profesional'}
+              </span>
+              {billingCycle === 'annual' && (
+                <span style={{ color: '#71717a', fontSize: '0.82rem', textDecoration: 'line-through' }}>
+                  RD$4,800
+                </span>
+              )}
             </div>
+            {billingCycle === 'annual' ? (
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignSelf: 'flex-start',
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  color: '#34d399',
+                  background: 'rgba(16,185,129,0.14)',
+                  border: '1px solid rgba(16,185,129,0.35)',
+                  padding: '0.2rem 0.6rem',
+                  borderRadius: '999px',
+                  marginBottom: '0.75rem'
+                }}
+              >
+                1 mes gratis • Ahorras RD$400 por profesional
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.74rem', color: '#a1a1aa', marginBottom: '0.75rem' }}>
+                O <strong style={{ color: '#34d399' }}>RD$4,400/año c/u</strong> (1 mes gratis)
+              </div>
+            )}
             <p style={{ fontSize: '0.86rem', color: '#a1a1aa', marginBottom: '1.5rem' }}>
-              Control total de varios sillones, comisiones automáticas y agenda por profesional.
+              Desde 2 profesionales en adelante. Control de puestos, comisiones automáticas y agenda propia por profesional.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', flex: 1, marginBottom: '1.75rem' }}>
               {[
                 'Todo lo del Plan Profesional',
-                'Hasta 5 profesionales con agenda propia',
+                'Agenda y cola independiente por profesional',
                 'Cálculo automático de comisiones',
                 'Multi-estaciones de trabajo',
                 'Soporte prioritario por WhatsApp'
@@ -1370,7 +1320,6 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             <button
               onClick={() =>
                 onStartFreeTrial({
-                  businessName: previewName.trim() || undefined,
                   nicheId: selectedNicheId
                 })
               }
@@ -1407,7 +1356,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             {[
               {
                 title: 'No te prometemos milagros mágicos',
-                desc: 'MyTurn no corta el pelo por ti ni te promete hacerte rico mañana. Lo que sí hace desde hoy es quitarte el desorden de citas y devolverte horas de tu semana.'
+                desc: 'MyTurn no atiende a tus clientes por ti ni te promete hacerte rico mañana. Lo que sí hace desde hoy es quitarte el desorden de citas y devolverte horas de tu semana.'
               },
               {
                 title: 'Producto rápido, probado en locales reales',
@@ -1419,7 +1368,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               },
               {
                 title: 'Tus clientes siempre son tuyos',
-                desc: 'Nunca vendemos tus datos ni le mostramos anuncios de la barbería de enfrente a tus clientes cuando reservan contigo.'
+                desc: 'Nunca vendemos tus datos ni le mostramos anuncios de tu competencia a tus clientes cuando reservan contigo.'
               }
             ].map((item) => (
               <div key={item.title} style={{ display: 'flex', gap: '0.85rem', alignItems: 'flex-start' }}>
@@ -1551,7 +1500,6 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
             <button
               onClick={() =>
                 onStartFreeTrial({
-                  businessName: previewName.trim() || undefined,
                   nicheId: selectedNicheId
                 })
               }
@@ -1774,7 +1722,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
                       onClick={() => {
                         setShowDemoModal(false);
                         onStartFreeTrial({
-                          businessName: demoForm.businessName.trim() || previewName.trim() || undefined,
+                          businessName: demoForm.businessName.trim() || undefined,
                           nicheId: selectedNicheId
                         });
                       }}

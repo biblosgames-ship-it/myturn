@@ -336,6 +336,11 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   }, [tenantId]);
 
   const [userEmail, setUserEmail] = useState('');
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>('all');
+  const [staffProfileForm, setStaffProfileForm] = useState<{ name: string; role: string }>({ name: '', role: '' });
+  const [savingStaffProfile, setSavingStaffProfile] = useState(false);
+  const [uploadingStaffSelfPhoto, setUploadingStaffSelfPhoto] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -553,6 +558,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         setUserEmail(user.email || '');
+        setCurrentUserId(user.id);
         try {
           const { data: userData } = await supabase.from('users').select('tenant_id, role').eq('id', user.id).maybeSingle();
           const userEmail = (user.email || '').toLowerCase().trim();
@@ -691,6 +697,94 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   const [dbServices, setDbServices] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Role & Multi-Professional Access Helpers
+  const isOwnerOrAdmin = !userRole || userRole === 'owner' || userRole === 'admin' || userRole === 'superadmin';
+  const isReceptionist = userRole === 'receptionist';
+  const isStaffPro = userRole === 'staff' || userRole === 'barber';
+  const serviceStaff = staff.filter((s) => s.accessRole !== 'receptionist');
+  const currentStaffMember =
+    staff.find(
+      (s) =>
+        (currentUserId && s.userId === currentUserId) ||
+        (userEmail && s.email && s.email.toLowerCase() === userEmail.toLowerCase())
+    ) || null;
+
+  useEffect(() => {
+    if (isStaffPro && currentStaffMember) {
+      setSelectedStaffFilter(currentStaffMember.id);
+      setNewClient((prev) => ({ ...prev, staffId: currentStaffMember.id }));
+      setScheduleData((prev) => ({ ...prev, staffId: currentStaffMember.id }));
+    }
+  }, [isStaffPro, currentStaffMember?.id]);
+
+  useEffect(() => {
+    if (currentStaffMember) {
+      setStaffProfileForm({
+        name: currentStaffMember.name || '',
+        role: currentStaffMember.role || ''
+      });
+    }
+  }, [currentStaffMember?.id, currentStaffMember?.name, currentStaffMember?.role]);
+
+  const handleSaveOwnStaffProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentStaffMember || !staffProfileForm.name.trim()) return;
+    setSavingStaffProfile(true);
+    try {
+      const { error } = await supabase
+        .from('staff_members')
+        .update({
+          name: staffProfileForm.name.trim(),
+          role: staffProfileForm.role.trim() || 'Especialista'
+        })
+        .eq('id', currentStaffMember.id);
+      if (error) throw error;
+      setStaff((prev) =>
+        prev.map((s) =>
+          s.id === currentStaffMember.id
+            ? { ...s, name: staffProfileForm.name.trim(), role: staffProfileForm.role.trim() || 'Especialista' }
+            : s
+        )
+      );
+      alert('Tu perfil profesional ha sido actualizado.');
+    } catch (err: any) {
+      console.error(err);
+      alert('No se pudo actualizar tu perfil: ' + (err?.message || 'Error desconocido'));
+    } finally {
+      setSavingStaffProfile(false);
+    }
+  };
+
+  const handleUploadOwnStaffPhoto = async (file: File) => {
+    if (!currentStaffMember || !tenantId) return;
+    if (file.size > 500 * 1024) {
+      alert('Imagen demasiado pesada. El límite es de 500 KB.');
+      return;
+    }
+    setUploadingStaffSelfPhoto(true);
+    try {
+      const fileExt = file.name.split('.').pop();
+      const filePath = `${tenantId}/${Date.now()}.${fileExt}`;
+      const { error: uploadError } = await supabase.storage.from('staff-avatars').upload(filePath, file);
+      if (uploadError) throw uploadError;
+      const { data: { publicUrl } } = supabase.storage.from('staff-avatars').getPublicUrl(filePath);
+      const { error: upError } = await supabase
+        .from('staff_members')
+        .update({ image_url: publicUrl })
+        .eq('id', currentStaffMember.id);
+      if (upError) throw upError;
+      setStaff((prev) =>
+        prev.map((s) => (s.id === currentStaffMember.id ? { ...s, imageUrl: publicUrl } : s))
+      );
+      alert('Tu foto de perfil fue actualizada.');
+    } catch (err) {
+      console.error(err);
+      alert('Error al subir tu foto.');
+    } finally {
+      setUploadingStaffSelfPhoto(false);
+    }
+  };
+
   // 3. Load Metadata & Setup Listeners (Once tenantId is known)
   useEffect(() => {
     if (!tenantId) return;
@@ -704,19 +798,23 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
           .eq('tenant_id', tenantId);
           
         if (staffData) {
-          const mappedStaff = staffData.map(s => ({
+          const mappedStaff: StaffMember[] = staffData.map((s: any) => ({
             id: s.id,
             name: s.name,
-            role: s.role || 'Barbero',
-            commission: s.commission_rate || 50,
-            imageUrl: s.image_url
+            role: s.role || 'Especialista',
+            commission: s.commission_rate ?? 50,
+            imageUrl: s.image_url,
+            email: s.email || undefined,
+            userId: s.user_id || undefined,
+            accessRole: s.access_role === 'receptionist' ? 'receptionist' : 'professional'
           }));
           setStaff(mappedStaff);
           
+          const firstServicePro = mappedStaff.find((s) => s.accessRole !== 'receptionist') || mappedStaff[0];
           // Auto-select first professional for walk-ins if none selected
           setNewClient(prev => ({ 
             ...prev, 
-            staffId: prev.staffId || (mappedStaff.length > 0 ? mappedStaff[0].id : '') 
+            staffId: prev.staffId || (firstServicePro ? firstServicePro.id : '') 
           }));
         }
 
@@ -2559,49 +2657,53 @@ const getPlanCapabilities = (planName: string) => {
             <ShoppingBag size={18} />
             <span>Tienda / Stock</span>
           </button>
-          <button 
-            className={`nav-item ${activeTab === 'finance' ? 'active' : ''}`}
-            onClick={() => handleTabClick('finance')}
-            style={{ 
-              padding: '0.6rem 1.25rem', 
-              display: 'flex', 
-              alignItems: 'center', 
-              gap: '0.5rem', 
-              border: activeTab === 'finance' ? 'none' : '1px solid var(--border)', 
-              background: activeTab === 'finance' ? 'var(--primary)' : 'var(--surface)', 
-              color: activeTab === 'finance' ? 'black' : 'var(--text)', 
-              cursor: 'pointer',
-              borderRadius: 'var(--radius-md)',
-              flexShrink: 0,
-              fontWeight: 800,
-              transition: 'all 0.2s'
-            }}
-          >
-            <Wallet size={18} />
-            <span>Finanzas</span>
-            {subscription?.plan === 'Free' && <Lock size={12} style={{marginLeft: '4px'}} />}
-          </button>
-          <button 
-            className={`nav-item ${activeTab === 'management' ? 'active' : ''}`}
-            onClick={() => handleTabClick('management')}
-            style={{ 
-              padding: '0.6rem 1.25rem', 
-              display: 'flex', 
-              alignItems: 'center', 
-              gap: '0.5rem', 
-              border: activeTab === 'management' ? 'none' : '1px solid var(--border)', 
-              background: activeTab === 'management' ? 'var(--primary)' : 'var(--surface)', 
-              color: activeTab === 'management' ? 'black' : 'var(--text)', 
-              cursor: 'pointer',
-              borderRadius: 'var(--radius-md)',
-              flexShrink: 0,
-              fontWeight: 800,
-              transition: 'all 0.2s'
-            }}
-          >
-            <Settings size={18} />
-            <span>Local</span>
-          </button>
+          {isOwnerOrAdmin && (
+            <button 
+              className={`nav-item ${activeTab === 'finance' ? 'active' : ''}`}
+              onClick={() => handleTabClick('finance')}
+              style={{ 
+                padding: '0.6rem 1.25rem', 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '0.5rem', 
+                border: activeTab === 'finance' ? 'none' : '1px solid var(--border)', 
+                background: activeTab === 'finance' ? 'var(--primary)' : 'var(--surface)', 
+                color: activeTab === 'finance' ? 'black' : 'var(--text)', 
+                cursor: 'pointer',
+                borderRadius: 'var(--radius-md)',
+                flexShrink: 0,
+                fontWeight: 800,
+                transition: 'all 0.2s'
+              }}
+            >
+              <Wallet size={18} />
+              <span>Finanzas</span>
+              {subscription?.plan === 'Free' && <Lock size={12} style={{marginLeft: '4px'}} />}
+            </button>
+          )}
+          {isOwnerOrAdmin && (
+            <button 
+              className={`nav-item ${activeTab === 'management' ? 'active' : ''}`}
+              onClick={() => handleTabClick('management')}
+              style={{ 
+                padding: '0.6rem 1.25rem', 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '0.5rem', 
+                border: activeTab === 'management' ? 'none' : '1px solid var(--border)', 
+                background: activeTab === 'management' ? 'var(--primary)' : 'var(--surface)', 
+                color: activeTab === 'management' ? 'black' : 'var(--text)', 
+                cursor: 'pointer',
+                borderRadius: 'var(--radius-md)',
+                flexShrink: 0,
+                fontWeight: 800,
+                transition: 'all 0.2s'
+              }}
+            >
+              <Settings size={18} />
+              <span>Local</span>
+            </button>
+          )}
           <button 
             className={`nav-item ${activeTab === 'customers' ? 'active' : ''}`}
             onClick={() => handleTabClick('customers')}
@@ -2623,29 +2725,31 @@ const getPlanCapabilities = (planName: string) => {
             <Users size={18} />
             <span>Clientes</span>
           </button>
-          <button 
-            className={`nav-item ${activeTab === 'stations' ? 'active' : ''}`}
-            onClick={() => handleTabClick('stations')}
-            style={{ 
-              padding: '0.6rem 1.25rem', 
-              display: 'flex', 
-              alignItems: 'center', 
-              gap: '0.5rem', 
-              border: activeTab === 'stations' ? 'none' : '1px solid var(--border)', 
-              background: activeTab === 'stations' ? '#8b5cf6' : 'var(--surface)', 
-              color: activeTab === 'stations' ? 'white' : !['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') ? 'var(--text-muted)' : 'var(--text)', 
-              cursor: 'pointer',
-              borderRadius: 'var(--radius-md)',
-              flexShrink: 0,
-              fontWeight: 800,
-              transition: 'all 0.2s',
-              position: 'relative'
-            }}
-          >
-            <Layers size={18} />
-            <span>Estaciones</span>
-            {!['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') && <Lock size={12} style={{ marginLeft: '2px' }} />}
-          </button>
+          {isOwnerOrAdmin && (
+            <button 
+              className={`nav-item ${activeTab === 'stations' ? 'active' : ''}`}
+              onClick={() => handleTabClick('stations')}
+              style={{ 
+                padding: '0.6rem 1.25rem', 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '0.5rem', 
+                border: activeTab === 'stations' ? 'none' : '1px solid var(--border)', 
+                background: activeTab === 'stations' ? '#8b5cf6' : 'var(--surface)', 
+                color: activeTab === 'stations' ? 'white' : !['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') ? 'var(--text-muted)' : 'var(--text)', 
+                cursor: 'pointer',
+                borderRadius: 'var(--radius-md)',
+                flexShrink: 0,
+                fontWeight: 800,
+                transition: 'all 0.2s',
+                position: 'relative'
+              }}
+            >
+              <Layers size={18} />
+              <span>Estaciones</span>
+              {!['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') && <Lock size={12} style={{ marginLeft: '2px' }} />}
+            </button>
+          )}
           <button 
             className={`nav-item ${activeTab === 'messages' ? 'active' : ''}`}
             onClick={() => handleTabClick('messages')}
@@ -2834,6 +2938,136 @@ const getPlanCapabilities = (planName: string) => {
 
         {activeTab === 'queue' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {/* Role Banner for Independent Staff / Receptionist */}
+            {(isReceptionist || (isStaffPro && currentStaffMember)) && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                  padding: '0.65rem 0.9rem',
+                  borderRadius: 'var(--radius-md)',
+                  background: isReceptionist ? 'rgba(139,92,246,0.12)' : 'rgba(245,158,11,0.1)',
+                  border: isReceptionist ? '1px solid rgba(139,92,246,0.4)' : '1px solid rgba(245,158,11,0.35)'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                  <User size={16} color={isReceptionist ? '#c4b5fd' : 'var(--primary)'} />
+                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text)' }}>
+                    {isReceptionist
+                      ? 'Modo Recepción • Gestiona los turnos de todo el equipo'
+                      : `Tu cola personal • ${currentStaffMember?.name} (${currentStaffMember?.role})`}
+                  </span>
+                </div>
+                {isStaffPro && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    style={{
+                      background: 'rgba(255,255,255,0.08)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '8px',
+                      color: 'var(--primary)',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      padding: '0.3rem 0.65rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Editar mi perfil
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 1-Tap Professional Switcher Bar (Owner/Admin & Secretary/Receptionist) */}
+            {!isStaffPro && serviceStaff.length > 1 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  overflowX: 'auto',
+                  paddingBottom: '0.25rem',
+                  scrollbarWidth: 'none'
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedStaffFilter('all')}
+                  style={{
+                    padding: '0.45rem 0.85rem',
+                    borderRadius: '999px',
+                    border: selectedStaffFilter === 'all' ? '1px solid var(--primary)' : '1px solid var(--border)',
+                    background: selectedStaffFilter === 'all' ? 'var(--primary)' : 'var(--surface)',
+                    color: selectedStaffFilter === 'all' ? '#000' : 'var(--text)',
+                    fontSize: '0.78rem',
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                    flexShrink: 0
+                  }}
+                >
+                  Todos ({appointments.filter((a: Appointment) => a.date === selectedDate && a.status !== 'finished').length})
+                </button>
+                {serviceStaff.map((pro) => {
+                  const proActiveCount = appointments.filter(
+                    (a: Appointment) => a.date === selectedDate && a.status !== 'finished' && a.staffId === pro.id
+                  ).length;
+                  const isActivePro = selectedStaffFilter === pro.id;
+                  return (
+                    <button
+                      key={pro.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedStaffFilter(pro.id);
+                        setNewClient((prev) => ({ ...prev, staffId: pro.id }));
+                        setScheduleData((prev) => ({ ...prev, staffId: pro.id }));
+                      }}
+                      style={{
+                        padding: '0.38rem 0.8rem 0.38rem 0.45rem',
+                        borderRadius: '999px',
+                        border: isActivePro ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                        background: isActivePro ? 'rgba(245,158,11,0.16)' : 'var(--surface)',
+                        color: isActivePro ? 'var(--primary)' : 'var(--text)',
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        flexShrink: 0
+                      }}
+                    >
+                      {pro.imageUrl ? (
+                        <img src={pro.imageUrl} alt={pro.name} style={{ width: '22px', height: '22px', borderRadius: '50%', objectFit: 'cover' }} />
+                      ) : (
+                        <span style={{ width: '22px', height: '22px', borderRadius: '50%', background: 'var(--primary)', color: '#000', fontSize: '0.68rem', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {pro.name.charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                      <span>{pro.name}</span>
+                      <span
+                        style={{
+                          fontSize: '0.68rem',
+                          fontWeight: 900,
+                          padding: '0.1rem 0.45rem',
+                          borderRadius: '999px',
+                          background: proActiveCount > 0 ? 'rgba(245,158,11,0.2)' : 'rgba(16,185,129,0.16)',
+                          color: proActiveCount > 0 ? 'var(--primary)' : '#34d399'
+                        }}
+                      >
+                        {proActiveCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <button 
@@ -2944,16 +3178,20 @@ const getPlanCapabilities = (planName: string) => {
             )}
 
             {appointments.filter((a: Appointment) => {
-                return a.date === selectedDate && a.status !== 'finished';
+                const matchesDate = a.date === selectedDate && a.status !== 'finished';
+                const matchesStaff = selectedStaffFilter === 'all' || !a.staffId || a.staffId === selectedStaffFilter;
+                return matchesDate && matchesStaff;
             }).length === 0 ? (
               <div className="card" style={{ textAlign: 'center', padding: '3rem', opacity: 0.5, border: '2px dashed var(--border)' }}>
                 <Calendar size={48} style={{ marginBottom: '1rem' }} />
-                <p>No hay turnos {selectedDate === getTodayStr() ? 'activos' : 'para este día'}.</p>
+                <p>No hay turnos {selectedDate === getTodayStr() ? 'activos' : 'para este día'} {selectedStaffFilter !== 'all' ? 'para este profesional' : ''}.</p>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 {appointments.filter((a: Appointment) => {
-                    return a.date === selectedDate && a.status !== 'finished';
+                    const matchesDate = a.date === selectedDate && a.status !== 'finished';
+                    const matchesStaff = selectedStaffFilter === 'all' || !a.staffId || a.staffId === selectedStaffFilter;
+                    return matchesDate && matchesStaff;
                 }).map((apt: Appointment, idx: number) => {
                   const isToday = selectedDate === getTodayStr();
                   const isCancelled = apt.status === 'cancelled';
@@ -3497,10 +3735,104 @@ const getPlanCapabilities = (planName: string) => {
                   <input type="text" value={userEmail} readOnly style={{ width: '100%', padding: '0.75rem', background: 'var(--background)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', color: 'var(--text-muted)', cursor: 'not-allowed' }} />
                 </section>
 
+                {/* Independent Professional Self-Profile Editor */}
+                {currentStaffMember && (
+                  <form
+                    onSubmit={handleSaveOwnStaffProfile}
+                    style={{
+                      background: 'var(--background)',
+                      padding: '1.5rem',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--primary)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '1rem'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: 0, color: 'var(--primary)' }}>
+                        Mi Perfil de Profesional
+                      </h3>
+                      <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#34d399', background: 'rgba(16,185,129,0.12)', padding: '0.2rem 0.6rem', borderRadius: '999px' }}>
+                        {currentStaffMember.accessRole === 'receptionist' ? 'Secretaria / Recepción' : 'Profesional Activo'}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                      <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'var(--primary)', color: '#000', fontWeight: 900, fontSize: '1.4rem', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', border: '2px solid var(--primary)', flexShrink: 0 }}>
+                        {currentStaffMember.imageUrl ? (
+                          <img src={currentStaffMember.imageUrl} alt={currentStaffMember.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : (
+                          currentStaffMember.name.charAt(0).toUpperCase()
+                        )}
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <input
+                          id="self-staff-photo-input"
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) handleUploadOwnStaffPhoto(file);
+                          }}
+                        />
+                        <label
+                          htmlFor="self-staff-photo-input"
+                          className="btn btn-outline"
+                          style={{ fontSize: '0.78rem', padding: '0.5rem 0.9rem', cursor: uploadingStaffSelfPhoto ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                        >
+                          {uploadingStaffSelfPhoto ? 'Subiendo foto...' : 'Cambiar mi foto'}
+                        </label>
+                        <p style={{ fontSize: '0.68rem', color: 'var(--text-muted)', margin: '0.3rem 0 0 0' }}>
+                          Esta foto es la que verán tus clientes al elegirte para reservar.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                        MI NOMBRE PÚBLICO
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={staffProfileForm.name}
+                        onChange={(e) => setStaffProfileForm((prev) => ({ ...prev, name: e.target.value }))}
+                        style={{ width: '100%', padding: '0.7rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', color: 'var(--text)' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                        MI ESPECIALIDAD / TÍTULO
+                      </label>
+                      <input
+                        type="text"
+                        value={staffProfileForm.role}
+                        onChange={(e) => setStaffProfileForm((prev) => ({ ...prev, role: e.target.value }))}
+                        placeholder="Ej: Estilista Senior / Barbero / Odontólogo"
+                        style={{ width: '100%', padding: '0.7rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', color: 'var(--text)' }}
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={savingStaffProfile}
+                      className="btn btn-primary"
+                      style={{ padding: '0.85rem', fontWeight: 800 }}
+                    >
+                      {savingStaffProfile ? 'Guardando...' : 'Guardar Mi Perfil Profesional'}
+                    </button>
+                  </form>
+                )}
+
                 <section style={{ background: 'var(--background)', padding: '1.5rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                     <h3 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Identidad del Negocio</h3>
-                    <button onClick={() => setActiveTab('management')} style={{ fontSize: '0.75rem', background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}>Editar Marca</button>
+                    {isOwnerOrAdmin && (
+                      <button onClick={() => setActiveTab('management')} style={{ fontSize: '0.75rem', background: 'none', border: 'none', color: 'var(--primary)', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}>Editar Marca</button>
+                    )}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
@@ -3603,22 +3935,26 @@ const getPlanCapabilities = (planName: string) => {
           >
             <ShoppingBag size={20} /> Tienda / Stock
           </button>
-          <button 
-            onClick={() => handleTabClick('finance')}
-            className={`btn ${activeTab === 'finance' ? 'btn-primary' : 'btn-outline'}`}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'space-between', padding: '0.8rem 1.25rem', color: subscription?.plan === 'Free' ? 'var(--text-muted)' : activeTab === 'finance' ? 'black' : 'var(--text)' }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><CreditCard size={20} /> Finanzas</div>
-            {subscription?.plan === 'Free' && <Lock size={16} />}
-          </button>
-          <button 
-            data-tutorial="nav-management"
-            onClick={() => handleTabClick('management')}
-            className={`btn ${activeTab === 'management' ? 'btn-primary' : 'btn-outline'}`}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'flex-start', padding: '0.8rem 1.25rem' }}
-          >
-            <Settings size={20} /> Mi Marca
-          </button>
+          {isOwnerOrAdmin && (
+            <button 
+              onClick={() => handleTabClick('finance')}
+              className={`btn ${activeTab === 'finance' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'space-between', padding: '0.8rem 1.25rem', color: subscription?.plan === 'Free' ? 'var(--text-muted)' : activeTab === 'finance' ? 'black' : 'var(--text)' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><CreditCard size={20} /> Finanzas</div>
+              {subscription?.plan === 'Free' && <Lock size={16} />}
+            </button>
+          )}
+          {isOwnerOrAdmin && (
+            <button 
+              data-tutorial="nav-management"
+              onClick={() => handleTabClick('management')}
+              className={`btn ${activeTab === 'management' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'flex-start', padding: '0.8rem 1.25rem' }}
+            >
+              <Settings size={20} /> Mi Marca
+            </button>
+          )}
           <button 
             onClick={() => handleTabClick('messages')}
             className={`btn ${activeTab === 'messages' ? 'btn-primary' : 'btn-outline'}`}
@@ -3648,42 +3984,48 @@ const getPlanCapabilities = (planName: string) => {
           >
             <Users size={20} /> Clientes
           </button>
-          <button 
-            data-tutorial="nav-staff"
-            onClick={() => handleTabClick('staff')}
-            className={`btn ${activeTab === 'staff' ? 'btn-primary' : 'btn-outline'}`}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'space-between', padding: '0.8rem 1.25rem', color: !['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') ? 'var(--text-muted)' : activeTab === 'staff' ? 'black' : 'var(--text)' }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><Users size={20} /> Equipo</div>
-            {!['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') && <Lock size={16} />}
-          </button>
+          {isOwnerOrAdmin && (
+            <button 
+              data-tutorial="nav-staff"
+              onClick={() => handleTabClick('staff')}
+              className={`btn ${activeTab === 'staff' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'space-between', padding: '0.8rem 1.25rem', color: !['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') ? 'var(--text-muted)' : activeTab === 'staff' ? 'black' : 'var(--text)' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><Users size={20} /> Equipo</div>
+              {!['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') && <Lock size={16} />}
+            </button>
+          )}
 
-          <button 
-            onClick={() => setShowOnboardingTour(true)}
-            className="btn btn-outline"
-            style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              gap: '0.75rem', 
-              justifyContent: 'flex-start', 
-              padding: '0.8rem 1.25rem',
-              borderColor: 'var(--primary)',
-              color: 'var(--primary)',
-              fontWeight: 800,
-              background: 'rgba(245, 158, 11, 0.05)',
-              marginTop: '0.5rem'
-            }}
-          >
-            <Sparkles size={18} /> Guía de Configuración
-          </button>
-          <button 
-            onClick={() => handleTabClick('stations')}
-            className={`btn ${activeTab === 'stations' ? 'btn-primary' : 'btn-outline'}`}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'space-between', padding: '0.8rem 1.25rem', color: !['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') ? 'var(--text-muted)' : activeTab === 'stations' ? 'white' : 'var(--text)', background: activeTab === 'stations' ? '#8b5cf6' : undefined }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><Layers size={20} /> Work Stations</div>
-            {!['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') && <Lock size={16} />}
-          </button>
+          {isOwnerOrAdmin && (
+            <button 
+              onClick={() => setShowOnboardingTour(true)}
+              className="btn btn-outline"
+              style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '0.75rem', 
+                justifyContent: 'flex-start', 
+                padding: '0.8rem 1.25rem',
+                borderColor: 'var(--primary)',
+                color: 'var(--primary)',
+                fontWeight: 800,
+                background: 'rgba(245, 158, 11, 0.05)',
+                marginTop: '0.5rem'
+              }}
+            >
+              <Sparkles size={18} /> Guía de Configuración
+            </button>
+          )}
+          {isOwnerOrAdmin && (
+            <button 
+              onClick={() => handleTabClick('stations')}
+              className={`btn ${activeTab === 'stations' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'space-between', padding: '0.8rem 1.25rem', color: !['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') ? 'var(--text-muted)' : activeTab === 'stations' ? 'white' : 'var(--text)', background: activeTab === 'stations' ? '#8b5cf6' : undefined }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><Layers size={20} /> Work Stations</div>
+              {!['Multi-Professional', 'Multi-Negocios'].includes(subscription?.plan || '') && <Lock size={16} />}
+            </button>
+          )}
           <button 
             onClick={() => setActiveTab('profile')}
             className={`btn ${activeTab === 'profile' ? 'btn-primary' : 'btn-outline'}`}

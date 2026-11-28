@@ -346,6 +346,53 @@ function App() {
                 setLoading(false);
                 return;
               }
+            } else {
+              // Attempt 3: check invited staff_members (independent Professional or Receptionist/Secretary)
+              const { data: staffMatches } = await supabase
+                .from('staff_members')
+                .select('id, tenant_id, name, access_role, user_id')
+                .ilike('email', cleanUserEmail)
+                .limit(1);
+
+              if (staffMatches && staffMatches.length > 0) {
+                const matchedStaff = staffMatches[0] as any;
+                const assignedRole = matchedStaff.access_role === 'receptionist' ? 'receptionist' : 'staff';
+
+                if (!matchedStaff.user_id) {
+                  await supabase
+                    .from('staff_members')
+                    .update({ user_id: session.user.id })
+                    .eq('id', matchedStaff.id);
+                }
+
+                const { data: linkedStaffUser } = await supabase
+                  .from('users')
+                  .upsert({
+                    id: session.user.id,
+                    tenant_id: matchedStaff.tenant_id,
+                    role: assignedRole,
+                    full_name: matchedStaff.name || session.user.user_metadata?.full_name || 'Profesional',
+                    phone: session.user.phone || null
+                  })
+                  .select()
+                  .single();
+
+                if (linkedStaffUser) {
+                  userData = linkedStaffUser;
+                  const { data: staffTenant } = await supabase
+                    .from('tenants')
+                    .select('id, name, slug')
+                    .eq('id', matchedStaff.tenant_id)
+                    .maybeSingle();
+
+                  setTenant({ id: matchedStaff.tenant_id, name: staffTenant?.name || '' });
+                  if (staffTenant?.slug) localStorage.setItem('myturn_active_business_slug', staffTenant.slug);
+                  localStorage.setItem('myturn_last_view', 'barber');
+                  handleSetView('barber');
+                  setLoading(false);
+                  return;
+                }
+              }
             }
           } catch (autoLinkErr) {
             console.warn('Auto-link check notice:', autoLinkErr);
@@ -407,7 +454,13 @@ function App() {
             } else {
               handleSetView('superadmin');
             }
-          } else if (userData.role === 'owner' || userData.role === 'barber' || savedView === 'barber') {
+          } else if (
+            userData.role === 'owner' ||
+            userData.role === 'barber' ||
+            userData.role === 'staff' ||
+            userData.role === 'receptionist' ||
+            savedView === 'barber'
+          ) {
             if (!path) handleSetView('barber');
           } else if (userData.role === 'client') {
             const savedSlug = localStorage.getItem('myturn_active_business_slug');

@@ -43,10 +43,11 @@ html, body {
   color: var(--text);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden !important;
-  width: 100% !important;
-  max-width: 100vw !important;
+  overflow-x: clip;
+  width: 100%;
+  max-width: 100vw;
   position: relative;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Animations */
@@ -471,20 +472,122 @@ input[type="time"]:focus {
   background: var(--primary);
 }
 
+.saas-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.saas-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.saas-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.75rem;
+}
+
+.saas-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.75rem;
+}
+
+.saas-grid-2-1 {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+.saas-modal-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.superadmin-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
 @media (max-width: 960px) {
   .superadmin-layout {
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 64px);
+    overflow-x: clip;
   }
   .superadmin-sidebar {
     height: auto;
-    position: static;
-    padding: 1.25rem;
+    position: sticky;
+    top: 64px;
+    z-index: 30;
+    padding: 0.75rem 0.9rem;
+    gap: 0.6rem;
     border-right: none;
     border-bottom: 1px solid var(--border);
+    background: rgba(24, 24, 27, 0.96);
+    backdrop-filter: blur(10px);
+    overflow: visible;
+  }
+  .superadmin-brand-row {
+    padding: 0 !important;
+  }
+  .superadmin-nav {
+    flex-direction: row !important;
+    overflow-x: auto;
+    gap: 0.45rem;
+    padding-bottom: 0.15rem;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .superadmin-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .superadmin-nav button {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 0.55rem 0.85rem !important;
+    font-size: 0.8rem !important;
+    margin-top: 0 !important;
+  }
+  .superadmin-session-card {
+    display: none !important;
   }
   .superadmin-main {
-    padding: 1.25rem 1rem;
-    height: auto;
+    padding: 1.15rem 0.9rem 4rem;
+    height: auto !important;
+    overflow-y: visible !important;
+    overflow-x: clip;
+  }
+  .saas-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.75rem !important;
+  }
+  .saas-grid-3,
+  .saas-grid-2,
+  .saas-grid-2-1 {
+    grid-template-columns: 1fr !important;
+    gap: 1rem !important;
+  }
+  .saas-sticky-actions {
+    position: static !important;
+    box-shadow: none !important;
+    min-width: auto !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .saas-modal-grid-2 {
+    grid-template-columns: 1fr !important;
+  }
+  .superadmin-main h1 {
+    font-size: 1.5rem !important;
   }
 }
 
@@ -669,5 +772,60 @@ input[type="time"]:focus {
   .wizard-niche-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+/* Interactive Demo Guided Button Pulses */
+@keyframes demoPulseGold {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7), 0 0 18px rgba(245, 158, 11, 0.35);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(245, 158, 11, 0), 0 0 28px rgba(245, 158, 11, 0.65);
+    transform: scale(1.015);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0), 0 0 18px rgba(245, 158, 11, 0.35);
+    transform: scale(1);
+  }
+}
+
+@keyframes demoPulseBlue {
+  0% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.75), 0 0 18px rgba(59, 130, 246, 0.35);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(59, 130, 246, 0), 0 0 28px rgba(59, 130, 246, 0.65);
+    transform: scale(1.015);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0), 0 0 18px rgba(59, 130, 246, 0.35);
+    transform: scale(1);
+  }
+}
+
+@keyframes demoPulseWhite {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(255, 255, 255, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0);
+  }
+}
+
+.demo-pulse-gold {
+  animation: demoPulseGold 1.7s infinite ease-in-out;
+}
+
+.demo-pulse-blue {
+  animation: demoPulseBlue 1.7s infinite ease-in-out;
+}
+
+.demo-pulse-white {
+  animation: demoPulseWhite 1.7s infinite ease-in-out;
 }
 

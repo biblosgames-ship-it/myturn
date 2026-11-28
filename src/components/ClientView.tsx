@@ -35,7 +35,7 @@ interface BusinessData {
   showGlobalAds?: boolean;
 }
 
-const QueueItem: React.FC<{ item: any, isGlobalPaused: boolean }> = ({ item, isGlobalPaused }) => {
+const QueueItem: React.FC<{ item: any; isGlobalPaused: boolean; displayPos?: number; showStaffBadge?: boolean }> = ({ item, isGlobalPaused, displayPos, showStaffBadge }) => {
   const [localTimer, setLocalTimer] = useState(() => {
     const defaultDuration = (item.duration || 30) * 60;
     if (item.active && item.started_at) {
@@ -97,12 +97,19 @@ const QueueItem: React.FC<{ item: any, isGlobalPaused: boolean }> = ({ item, isG
         fontSize: '0.85rem',
         fontWeight: 900
       }}>
-        {item.arrived && !item.active && !item.isUser ? <MapPin size={14} /> : item.pos}
+        {item.arrived && !item.active && !item.isUser ? <MapPin size={14} /> : (displayPos ?? item.pos)}
       </div>
       <div style={{ flex: 1 }}>
-        <p style={{ fontSize: '0.875rem', fontWeight: 800, color: item.isUser ? 'var(--primary)' : 'var(--text)', margin: 0 }}>
-          {item.label}
-        </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <p style={{ fontSize: '0.875rem', fontWeight: 800, color: item.isUser ? 'var(--primary)' : 'var(--text)', margin: 0 }}>
+            {item.label}
+          </p>
+          {showStaffBadge && item.staffName && (
+            <span style={{ fontSize: '0.65rem', fontWeight: 700, background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border)', color: 'var(--text-muted)', padding: '0.1rem 0.45rem', borderRadius: '999px' }}>
+              {item.staffName}
+            </span>
+          )}
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <p style={{ fontSize: '0.75rem', color: (item.active || item.isStalled) ? 'var(--success)' : item.arrived ? 'var(--primary)' : 'var(--text-muted)', fontWeight: (item.active || item.arrived || item.isStalled) ? 700 : 400, margin: 0 }}>
             {item.isStalled ? `Esperando... 🕒 ${fmt(localTimer)}` : item.active ? `Atendiendo... ⏳ ${fmt(localTimer)}` : item.status}
@@ -133,6 +140,8 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const [futureAppointments, setFutureAppointments] = useState<any[]>([]);
   const [isGlobalPaused, setIsGlobalPaused] = useState(false);
   const [queueItems, setQueueItems] = useState<any[]>([]);
+  const [businessStaff, setBusinessStaff] = useState<{ id: string; name: string; role: string; imageUrl?: string }[]>([]);
+  const [selectedQueueStaffId, setSelectedQueueStaffId] = useState<string>('all');
   const [notFound, setNotFound] = useState(false);
   const [isLinking, setIsLinking] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -501,6 +510,21 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         .select('id, duration_minutes')
         .eq('tenant_id', dbBusiness.id);
 
+      const { data: staffRows } = await supabase
+        .from('staff_members')
+        .select('*')
+        .eq('tenant_id', dbBusiness.id);
+
+      const activePros = (staffRows || [])
+        .filter((s: any) => s.access_role !== 'receptionist' && s.is_active !== false)
+        .map((s: any) => ({
+          id: s.id,
+          name: s.name,
+          role: s.role || 'Profesional',
+          imageUrl: s.image_url || undefined
+        }));
+      setBusinessStaff(activePros);
+
       if (appts) {
         const now = new Date();
         const startOfToday = new Date();
@@ -538,10 +562,11 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           }
         }
 
-        setQueueItems(currentQueue.map((d, index) => {
+        const mappedQueue = currentQueue.map((d, index) => {
           const isAttending = d.status === 'attending';
           const isArrived = d.arrived;
           const isMyApt = d.id === myId;
+          const matchedPro = activePros.find((p) => p.id === d.staff_id);
           
           return {
             id: d.id,
@@ -555,12 +580,23 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             arrived: isArrived || isAttending,
             isUser: isMyApt,
             service_id: d.service_id,
+            staff_id: d.staff_id || null,
+            staffName: matchedPro?.name || null,
+            staffAvatar: matchedPro?.imageUrl || null,
             date_time: d.date_time,
             started_at: d.started_at,
             duration: svcs?.find(s => s.id === d.service_id)?.duration_minutes || 30,
             source: d.source || 'online'
           };
-        }));
+        });
+
+        setQueueItems(mappedQueue);
+
+        // If the client has an active turn with a specific professional in a multi-pro business, auto-focus that pro's lane
+        const myMapped = mappedQueue.find((q) => q.isUser);
+        if (myMapped?.staff_id && activePros.length > 1) {
+          setSelectedQueueStaffId((prev) => (prev === 'all' ? myMapped.staff_id : prev));
+        }
       }
     };
 
@@ -1167,9 +1203,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             remainingMinutes={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
               const apt = queueItems.find(q => q.id === myId);
-              const myIdx = queueItems.findIndex(q => q.id === myId);
-              
-              if (apt && myIdx !== -1) {
+              if (apt) {
                 if (apt.active) {
                   const elapsedMinutes = apt.started_at 
                     ? Math.floor((new Date().getTime() - new Date(apt.started_at).getTime()) / 60000) 
@@ -1177,9 +1211,15 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   return Math.max(0, (apt.duration || 30) - elapsedMinutes);
                 }
 
-                // 1. Wait based on people ahead on the same day
+                // Scope queue strictly to the client's assigned professional when multi-staff is active
+                const scopedQueue = apt.staff_id
+                  ? queueItems.filter(q => !q.staff_id || q.staff_id === apt.staff_id)
+                  : queueItems;
+                const scopedIdx = scopedQueue.findIndex(q => q.id === myId);
+
+                // 1. Wait based on people ahead on the same day for the same professional
                 const myDateStr = getLocalDateStr(new Date(apt.date_time));
-                const queueWait = queueItems.slice(0, myIdx).reduce((acc, item) => {
+                const queueWait = (scopedIdx > 0 ? scopedQueue.slice(0, scopedIdx) : []).reduce((acc, item) => {
                     const itemDateStr = item.date_time ? getLocalDateStr(new Date(item.date_time)) : getLocalDateStr();
                     if (itemDateStr !== myDateStr) return acc;
 
@@ -1203,27 +1243,39 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             })()} 
             remainingClients={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const myIdx = queueItems.findIndex(q => q.id === myId);
-              if (myIdx === -1) return queueInfo.clients;
-              const myApt = queueItems[myIdx];
-              if (myApt?.active) return 0;
-              const myDateStr = myApt?.date_time ? getLocalDateStr(new Date(myApt.date_time)) : getLocalDateStr();
-              return queueItems.slice(0, myIdx).filter(item => {
+              const myApt = queueItems.find(q => q.id === myId);
+              if (!myApt) return queueInfo.clients;
+              if (myApt.active) return 0;
+              const scopedQueue = myApt.staff_id
+                ? queueItems.filter(q => !q.staff_id || q.staff_id === myApt.staff_id)
+                : queueItems;
+              const scopedIdx = scopedQueue.findIndex(q => q.id === myId);
+              if (scopedIdx === -1) return 0;
+              const myDateStr = myApt.date_time ? getLocalDateStr(new Date(myApt.date_time)) : getLocalDateStr();
+              return scopedQueue.slice(0, scopedIdx).filter(item => {
                 const itemDateStr = item.date_time ? getLocalDateStr(new Date(item.date_time)) : getLocalDateStr();
                 return itemDateStr === myDateStr && !item.active;
               }).length;
             })()} 
             turnNumber={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const item = queueItems.find(q => q.id === myId);
-              return item ? item.pos : queueInfo.nextTurn;
+              const myApt = queueItems.find(q => q.id === myId);
+              if (!myApt) return queueInfo.nextTurn;
+              const scopedQueue = myApt.staff_id
+                ? queueItems.filter(q => !q.staff_id || q.staff_id === myApt.staff_id)
+                : queueItems;
+              const scopedIdx = scopedQueue.findIndex(q => q.id === myId);
+              return scopedIdx >= 0 ? scopedIdx + 1 : myApt.pos;
             })()} 
             status={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
               const item = queueItems.find(q => q.id === myId);
-              const myIdx = queueItems.findIndex(q => q.id === myId);
               if (item?.active) return 'in_progress';
-              if (myIdx === 0) return 'next';
+              const scopedQueue = item?.staff_id
+                ? queueItems.filter(q => !q.staff_id || q.staff_id === item.staff_id)
+                : queueItems;
+              const scopedIdx = scopedQueue.findIndex(q => q.id === myId);
+              if (scopedIdx === 0) return 'next';
               return 'waiting';
             })()}
             isPaused={isGlobalPaused}
@@ -1419,16 +1471,103 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           </span>
         </div>
 
+        {/* Multi-Professional Queue Selector Tabs */}
+        {businessStaff.length > 1 && (
+          <div style={{ display: 'flex', gap: '0.45rem', overflowX: 'auto', paddingBottom: '0.75rem', marginBottom: '0.5rem', scrollbarWidth: 'none' }}>
+            <button
+              type="button"
+              onClick={() => setSelectedQueueStaffId('all')}
+              style={{
+                padding: '0.4rem 0.75rem',
+                borderRadius: '999px',
+                border: selectedQueueStaffId === 'all' ? '1px solid var(--primary)' : '1px solid var(--border)',
+                background: selectedQueueStaffId === 'all' ? 'var(--primary)' : 'var(--surface-hover)',
+                color: selectedQueueStaffId === 'all' ? '#000' : 'var(--text)',
+                fontSize: '0.75rem',
+                fontWeight: 800,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
+            >
+              Todos ({queueItems.length})
+            </button>
+            {businessStaff.map((pro) => {
+              const proCount = queueItems.filter((q) => q.staff_id === pro.id).length;
+              const isSelected = selectedQueueStaffId === pro.id;
+              return (
+                <button
+                  key={pro.id}
+                  type="button"
+                  onClick={() => setSelectedQueueStaffId(pro.id)}
+                  style={{
+                    padding: '0.35rem 0.75rem 0.35rem 0.45rem',
+                    borderRadius: '999px',
+                    border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border)',
+                    background: isSelected ? 'rgba(245,158,11,0.16)' : 'var(--surface-hover)',
+                    color: isSelected ? 'var(--primary)' : 'var(--text)',
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    flexShrink: 0
+                  }}
+                >
+                  {pro.imageUrl ? (
+                    <img src={pro.imageUrl} alt={pro.name} style={{ width: '20px', height: '20px', borderRadius: '50%', objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ width: '20px', height: '20px', borderRadius: '50%', background: 'var(--primary)', color: '#000', fontSize: '0.65rem', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {pro.name.charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <span>{pro.name}</span>
+                  <span
+                    style={{
+                      fontSize: '0.65rem',
+                      fontWeight: 900,
+                      padding: '0.08rem 0.4rem',
+                      borderRadius: '999px',
+                      background: proCount === 0 ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.08)',
+                      color: proCount === 0 ? '#34d399' : isSelected ? 'var(--primary)' : 'var(--text-muted)'
+                    }}
+                  >
+                    {proCount === 0 ? 'Libre' : proCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          {queueItems.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-              La fila está vacía en este momento.
-            </div>
-          ) : (
-            queueItems.map((item) => (
-              <QueueItem key={item.pos} item={item} isGlobalPaused={isGlobalPaused} />
-            ))
-          )}
+          {(() => {
+            const visibleQueue =
+              selectedQueueStaffId === 'all' || businessStaff.length <= 1
+                ? queueItems
+                : queueItems.filter((q) => !q.staff_id || q.staff_id === selectedQueueStaffId);
+
+            if (visibleQueue.length === 0) {
+              return (
+                <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                  {selectedQueueStaffId === 'all'
+                    ? 'La fila está vacía en este momento.'
+                    : 'Este profesional está libre en este momento.'}
+                </div>
+              );
+            }
+            return visibleQueue.map((item, idx) => (
+              <QueueItem
+                key={item.id || item.pos}
+                item={item}
+                isGlobalPaused={isGlobalPaused}
+                displayPos={idx + 1}
+                showStaffBadge={businessStaff.length > 1 && selectedQueueStaffId === 'all'}
+              />
+            ));
+          })()}
         </div>
       </section>
 

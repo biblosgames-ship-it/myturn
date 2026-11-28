@@ -1,5 +1,19 @@
 import React, { useState } from 'react';
-import { Users, Plus, X, Briefcase, Trash2, Lock, Camera } from 'lucide-react';
+import {
+  Users,
+  Plus,
+  X,
+  Briefcase,
+  Trash2,
+  Lock,
+  Camera,
+  Mail,
+  ShieldCheck,
+  Copy,
+  Check,
+  Edit3,
+  UserCheck
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { StaffMember } from './FinanceManagement';
 
@@ -11,21 +25,41 @@ interface StaffProps {
 }
 
 const getPlanCapabilities = (planName: string) => {
-  if (planName === 'Enterprise') return { maxStaff: 'Unlimited' };
-  return { maxStaff: 1 };
+  const normalized = (planName || '').toLowerCase();
+  if (
+    normalized.includes('multi') ||
+    normalized.includes('enterprise') ||
+    normalized.includes('equipo')
+  ) {
+    return { maxStaff: 'Unlimited', isMulti: true };
+  }
+  return { maxStaff: 1, isMulti: false };
 };
 
 export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, tenantId }) => {
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [newStaff, setNewStaff] = useState<Partial<StaffMember>>({ name: '', role: 'Barbero', commission: 50, imageUrl: '' });
+  const [isSaving, setIsSaving] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [newStaff, setNewStaff] = useState<Partial<StaffMember>>({
+    name: '',
+    role: 'Especialista',
+    commission: 50,
+    imageUrl: '',
+    email: '',
+    accessRole: 'professional'
+  });
+
+  const caps = getPlanCapabilities(plan);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !tenantId) return;
 
     if (file.size > 500 * 1024) {
-      alert('❌ Imagen demasiado pesada. El límite es de 500 KB para asegurar una carga rápida.');
+      alert('Imagen demasiado pesada. El límite es de 500 KB para asegurar una carga rápida.');
       return;
     }
 
@@ -45,7 +79,7 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
         .from('staff-avatars')
         .getPublicUrl(filePath);
 
-      setNewStaff({ ...newStaff, imageUrl: publicUrl });
+      setNewStaff((prev) => ({ ...prev, imageUrl: publicUrl }));
     } catch (err) {
       console.error(err);
       alert('Error al subir la imagen.');
@@ -56,47 +90,166 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
 
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStaff.name) return;
+    if (!newStaff.name?.trim()) return;
 
-    const caps = getPlanCapabilities(plan);
     const maxStaff = caps.maxStaff === 'Unlimited' ? Infinity : Number(caps.maxStaff);
-    
     if (staff.length >= maxStaff) {
-      alert(`⚠️ Límite de Equipo Alcanzado\n\nTu plan ${plan} permite un máximo de ${caps.maxStaff} profesional(es). Mejora tu plan para crecer tu equipo.`);
+      alert(
+        `Límite de Equipo Alcanzado.\n\nTu plan ${plan} permite un máximo de ${caps.maxStaff} profesional(es). Mejora al Plan Multiusuario (RD$400/mes por profesional) para crecer tu equipo.`
+      );
       setShowAddModal(false);
       return;
     }
-    
-    const dbPayload = {
-      name: newStaff.name,
-      role: newStaff.role || 'Barbero',
-      commission_rate: newStaff.commission || 50,
-      image_url: newStaff.imageUrl || ''
-    };
 
-    const { data, error } = await supabase.from('staff_members').insert(dbPayload).select().single();
-
-    if (data && !error) {
-      const s: StaffMember = {
-        id: data.id,
-        name: data.name,
-        role: data.role,
-        commission: data.commission_rate,
-        imageUrl: data.image_url
+    setIsSaving(true);
+    try {
+      const cleanEmail = (newStaff.email || '').trim().toLowerCase() || null;
+      const accessRole = newStaff.accessRole || 'professional';
+      const fullPayload: any = {
+        tenant_id: tenantId,
+        name: newStaff.name.trim(),
+        role:
+          newStaff.role?.trim() ||
+          (accessRole === 'receptionist' ? 'Secretaria / Recepción' : 'Especialista'),
+        commission_rate: accessRole === 'receptionist' ? 0 : Number(newStaff.commission || 50),
+        image_url: newStaff.imageUrl || '',
+        email: cleanEmail,
+        access_role: accessRole
       };
-      setStaff([...staff, s]);
-    } else {
-      console.error(error);
-      alert('Error al añadir personal. Revisa tu consola.');
-    }
 
-    setShowAddModal(false);
-    setNewStaff({ name: '', role: 'Barbero', commission: 50, imageUrl: '' });
+      let { data, error } = await supabase
+        .from('staff_members')
+        .insert(fullPayload)
+        .select()
+        .single();
+
+      // Graceful fallback if migration v62 hasn't been applied yet
+      if (
+        error &&
+        (error.code === 'PGRST204' ||
+          error.message?.includes('email') ||
+          error.message?.includes('access_role'))
+      ) {
+        const retry = await supabase
+          .from('staff_members')
+          .insert({
+            tenant_id: tenantId,
+            name: fullPayload.name,
+            role: fullPayload.role,
+            commission_rate: fullPayload.commission_rate,
+            image_url: fullPayload.image_url
+          })
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+        if (!error && cleanEmail) {
+          alert(
+            'Profesional registrado. Para habilitar el acceso por correo independiente, ejecuta la migración supabase_migration_v62.sql en Supabase.'
+          );
+        }
+      }
+
+      if (data && !error) {
+        const s: StaffMember = {
+          id: data.id,
+          name: data.name,
+          role: data.role,
+          commission: data.commission_rate ?? 50,
+          imageUrl: data.image_url || '',
+          email: data.email || cleanEmail || undefined,
+          userId: data.user_id || undefined,
+          accessRole: data.access_role || accessRole
+        };
+        setStaff((prev) => [...prev, s]);
+        setShowAddModal(false);
+        setNewStaff({
+          name: '',
+          role: 'Especialista',
+          commission: 50,
+          imageUrl: '',
+          email: '',
+          accessRole: 'professional'
+        });
+      } else {
+        console.error(error);
+        alert('Error al añadir personal. Revisa tu conexión o permisos.');
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveStaffAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStaff) return;
+    setIsSaving(true);
+    try {
+      const cleanEmail = (editingStaff.email || '').trim().toLowerCase() || null;
+      const accessRole = editingStaff.accessRole || 'professional';
+      const updatePayload: any = {
+        name: editingStaff.name.trim(),
+        role: editingStaff.role.trim() || 'Especialista',
+        commission_rate: accessRole === 'receptionist' ? 0 : Number(editingStaff.commission || 50),
+        email: cleanEmail,
+        access_role: accessRole
+      };
+
+      let { error } = await supabase
+        .from('staff_members')
+        .update(updatePayload)
+        .eq('id', editingStaff.id);
+
+      if (
+        error &&
+        (error.code === 'PGRST204' ||
+          error.message?.includes('email') ||
+          error.message?.includes('access_role'))
+      ) {
+        const retry = await supabase
+          .from('staff_members')
+          .update({
+            name: updatePayload.name,
+            role: updatePayload.role,
+            commission_rate: updatePayload.commission_rate
+          })
+          .eq('id', editingStaff.id);
+        error = retry.error;
+        if (!error && cleanEmail) {
+          alert(
+            'Datos básicos guardados. Ejecuta supabase_migration_v62.sql en Supabase para guardar el correo y tipo de acceso.'
+          );
+        }
+      }
+
+      if (!error) {
+        setStaff((prev) =>
+          prev.map((s) =>
+            s.id === editingStaff.id
+              ? {
+                  ...s,
+                  name: updatePayload.name,
+                  role: updatePayload.role,
+                  commission: updatePayload.commission_rate,
+                  email: cleanEmail || undefined,
+                  accessRole
+                }
+              : s
+          )
+        );
+        setEditingStaff(null);
+      } else {
+        console.error(error);
+        alert('No se pudieron actualizar los datos del miembro.');
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const updateStaffPhoto = async (staffId: string, file: File) => {
     if (file.size > 500 * 1024) {
-      alert('❌ Imagen demasiado pesada. El límite es de 500 KB.');
+      alert('Imagen demasiado pesada. El límite es de 500 KB.');
       return;
     }
 
@@ -116,13 +269,14 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
         .from('staff-avatars')
         .getPublicUrl(filePath);
 
-      // Update DB
-      const { error: upError } = await supabase.from('staff_members').update({ image_url: publicUrl }).eq('id', staffId);
+      const { error: upError } = await supabase
+        .from('staff_members')
+        .update({ image_url: publicUrl })
+        .eq('id', staffId);
       if (upError) throw upError;
 
-      // Update state
-      setStaff(staff.map(s => s.id === staffId ? { ...s, imageUrl: publicUrl } : s));
-      alert('✅ Foto actualizada correctamente.');
+      setStaff((prev) => prev.map((s) => (s.id === staffId ? { ...s, imageUrl: publicUrl } : s)));
+      alert('Foto actualizada correctamente.');
     } catch (err) {
       console.error(err);
       alert('Error al actualizar la foto.');
@@ -132,10 +286,14 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
   };
 
   const removeStaff = async (id: string) => {
-    if (window.confirm('¿Eliminar este profesional? (Se conservarán sus registros en Supabase si están atados a transacciones pasadas, pero se ocultará la vista)')) {
+    if (
+      window.confirm(
+        '¿Eliminar este miembro del equipo? (Se conservarán sus registros en Supabase si están atados a transacciones pasadas, pero se ocultará de la vista)'
+      )
+    ) {
       const { error } = await supabase.from('staff_members').delete().eq('id', id);
       if (!error) {
-        setStaff(staff.filter(s => s.id !== id));
+        setStaff((prev) => prev.filter((s) => s.id !== id));
       } else {
         console.error(error);
         alert('Error al intentar eliminar de la nube. Contacta a soporte.');
@@ -143,165 +301,457 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
     }
   };
 
+  const copyInviteInstructions = async (member: StaffMember) => {
+    const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/para-negocios` : 'https://miturno.me';
+    const roleDesc =
+      member.accessRole === 'receptionist'
+        ? 'Secretaria / Recepción (gestión de turnos del equipo)'
+        : 'Profesional (tu propia cola, agenda y perfil)';
+    const text = `Hola ${member.name}, ya tienes acceso en MyTurn como ${roleDesc}.\n\n1. Entra a ${loginUrl}\n2. Toca "Ya tengo cuenta" e inicia sesión con tu correo: ${member.email || '(tu correo registrado)'}\n3. Se abrirá automáticamente tu panel de trabajo.`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(member.id);
+      setTimeout(() => setCopiedId(null), 2200);
+    } catch {
+      alert(text);
+    }
+  };
+
   return (
     <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h3 style={{ fontSize: '1.25rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Users size={24} color="var(--primary)" /> Equipo de Trabajo
-        </h3>
-        {plan !== 'Enterprise' && staff.length >= 1 ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(245,158,11,0.1)', padding: '0.4rem 0.8rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--primary)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <div>
+          <h3 style={{ fontSize: '1.25rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+            <Users size={24} color="var(--primary)" /> Equipo y Accesos
+          </h3>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0.25rem 0 0 0' }}>
+            Asigna un correo a cada profesional o secretaria para que acceda desde su propio celular sin usar la cuenta del administrador.
+          </p>
+        </div>
+
+        {!caps.isMulti && staff.length >= 1 ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(245,158,11,0.1)', padding: '0.45rem 0.85rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--primary)' }}>
             <Lock size={14} color="var(--primary)" />
-            <span style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary)' }}>LIMITADO (Enterprise)</span>
+            <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--primary)' }}>PLAN MULTIUSUARIO</span>
           </div>
         ) : (
-          <button className="btn btn-primary" onClick={() => setShowAddModal(true)} style={{ display: 'flex', gap: '0.5rem', fontWeight: 800 }}>
-            <Plus size={18} /> Añadir Profesional
+          <button
+            className="btn btn-primary"
+            onClick={() => setShowAddModal(true)}
+            style={{ display: 'flex', gap: '0.5rem', fontWeight: 800 }}
+          >
+            <Plus size={18} /> Añadir Miembro
           </button>
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.5rem' }}>
-        {staff.map(s => (
-          <div key={s.id} className="card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem', border: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                <div 
-                  style={{ 
-                    position: 'relative', 
-                    width: '56px', 
-                    height: '56px', 
-                    cursor: 'pointer',
-                    transition: 'all 0.2s'
-                  }}
-                  onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.05)'}
-                  onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
-                >
-                  <label htmlFor={`edit-photo-${s.id}`} style={{ cursor: 'pointer' }}>
-                    <div style={{ width: '100%', height: '100%', borderRadius: '50%', background: 'var(--primary)', color: 'black', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '1.25rem', overflow: 'hidden', border: '2px solid var(--border)' }}>
-                      {s.imageUrl ? (
-                        <img src={s.imageUrl} alt={s.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      ) : s.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0, transition: 'opacity 0.2s' }} className="avatar-hover">
-                      <Camera size={20} color="white" />
-                    </div>
-                    <div style={{ position: 'absolute', bottom: -2, right: -2, background: 'var(--primary)', borderRadius: '50%', width: '18px', height: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '2px solid var(--surface)' }}>
-                      <Camera size={10} color="black" />
-                    </div>
-                    <input 
-                      id={`edit-photo-${s.id}`}
-                      type="file" 
-                      accept="image/*" 
-                      style={{ display: 'none' }} 
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) updateStaffPhoto(s.id, file);
-                      }} 
-                    />
-                  </label>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1.25rem' }}>
+        {staff.map((s) => {
+          const isReceptionist = s.accessRole === 'receptionist';
+          return (
+            <div
+              key={s.id}
+              className="card"
+              style={{
+                padding: '1.35rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.9rem',
+                border: isReceptionist ? '1px solid rgba(139,92,246,0.45)' : '1px solid var(--border)'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', gap: '0.9rem', alignItems: 'center', minWidth: 0 }}>
+                  <div style={{ position: 'relative', width: '54px', height: '54px', cursor: 'pointer', flexShrink: 0 }}>
+                    <label htmlFor={`edit-photo-${s.id}`} style={{ cursor: 'pointer' }}>
+                      <div style={{ width: '100%', height: '100%', borderRadius: '50%', background: 'var(--primary)', color: 'black', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '1.2rem', overflow: 'hidden', border: '2px solid var(--border)' }}>
+                        {s.imageUrl ? (
+                          <img src={s.imageUrl} alt={s.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : (
+                          s.name.charAt(0).toUpperCase()
+                        )}
+                      </div>
+                      <div style={{ position: 'absolute', bottom: -2, right: -2, background: 'var(--primary)', borderRadius: '50%', width: '18px', height: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '2px solid var(--surface)' }}>
+                        <Camera size={10} color="black" />
+                      </div>
+                      <input
+                        id={`edit-photo-${s.id}`}
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) updateStaffPhoto(s.id, file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <h4 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {s.name}
+                    </h4>
+                    <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '0.1rem 0' }}>{s.role}</p>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                        fontSize: '0.64rem',
+                        fontWeight: 800,
+                        padding: '0.12rem 0.45rem',
+                        borderRadius: '999px',
+                        background: isReceptionist ? 'rgba(139,92,246,0.16)' : 'rgba(245,158,11,0.14)',
+                        color: isReceptionist ? '#c4b5fd' : 'var(--primary)'
+                      }}
+                    >
+                      {isReceptionist ? <ShieldCheck size={11} /> : <Briefcase size={11} />}
+                      {isReceptionist ? 'Secretaria / Recepción' : 'Profesional'}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <h4 style={{ fontSize: '1.125rem', fontWeight: 800, margin: 0 }}>{s.name}</h4>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0 }}>{s.role}</p>
-                  <label htmlFor={`edit-photo-${s.id}`} style={{ fontSize: '0.65rem', color: 'var(--primary)', fontWeight: 800, cursor: 'pointer', textDecoration: 'underline', marginTop: '0.2rem', display: 'inline-block' }}>
-                    Cambiar Foto
-                  </label>
+
+                <div style={{ display: 'flex', gap: '0.25rem' }}>
+                  <button
+                    onClick={() => setEditingStaff({ ...s })}
+                    style={{ background: 'var(--surface-hover)', border: '1px solid var(--border)', borderRadius: '8px', color: 'var(--text)', cursor: 'pointer', padding: '0.35rem' }}
+                    title="Editar datos y acceso"
+                  >
+                    <Edit3 size={14} />
+                  </button>
+                  <button
+                    onClick={() => removeStaff(s.id)}
+                    style={{ background: 'none', border: 'none', color: 'rgba(239,68,68,0.75)', cursor: 'pointer', padding: '0.35rem' }}
+                    title="Eliminar"
+                  >
+                    <Trash2 size={15} />
+                  </button>
                 </div>
               </div>
-              <button onClick={() => removeStaff(s.id)} style={{ background: 'none', border: 'none', color: 'rgba(239,68,68,0.7)', cursor: 'pointer', padding: '0.25rem' }} title="Eliminar">
-                <Trash2 size={16} />
-              </button>
-            </div>
-            
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
-              <div style={{ flex: 1, background: 'var(--surface-hover)', padding: '0.75rem', borderRadius: 'var(--radius-sm)' }}>
-                <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)' }}>COMISIÓN</span>
-                <p style={{ fontSize: '1.125rem', fontWeight: 800, margin: 0, color: 'var(--success)' }}>{s.commission}%</p>
+
+              {/* Independent Login Access Box */}
+              <div
+                style={{
+                  background: 'var(--surface-hover)',
+                  padding: '0.7rem 0.8rem',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.4rem'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <span style={{ fontSize: '0.65rem', fontWeight: 800, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                    <Mail size={11} /> ACCESO PROPIO
+                  </span>
+                  {s.userId ? (
+                    <span style={{ fontSize: '0.64rem', fontWeight: 800, color: '#34d399', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
+                      <UserCheck size={11} /> Vinculado
+                    </span>
+                  ) : s.email ? (
+                    <span style={{ fontSize: '0.64rem', fontWeight: 800, color: '#fbbf24' }}>Pendiente de ingreso</span>
+                  ) : (
+                    <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>Sin correo asignado</span>
+                  )}
+                </div>
+
+                {s.email ? (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--text)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {s.email}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyInviteInstructions(s)}
+                      style={{
+                        background: copiedId === s.id ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.06)',
+                        border: '1px solid var(--border)',
+                        borderRadius: '7px',
+                        color: copiedId === s.id ? '#34d399' : 'var(--text)',
+                        fontSize: '0.66rem',
+                        fontWeight: 800,
+                        padding: '0.25rem 0.5rem',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                        flexShrink: 0
+                      }}
+                    >
+                      {copiedId === s.id ? <Check size={11} /> : <Copy size={11} />}
+                      {copiedId === s.id ? 'Copiado' : 'Invitar'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setEditingStaff({ ...s })}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      color: 'var(--primary)',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      textDecoration: 'underline'
+                    }}
+                  >
+                    + Asignar correo para que entre a su perfil
+                  </button>
+                )}
               </div>
-              <div style={{ flex: 1, background: 'var(--surface-hover)', padding: '0.75rem', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--primary)' }}>ACTIVO</span>
+
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                {!isReceptionist && (
+                  <div style={{ flex: 1, background: 'var(--surface-hover)', padding: '0.65rem 0.75rem', borderRadius: 'var(--radius-sm)' }}>
+                    <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-muted)' }}>COMISIÓN</span>
+                    <p style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--success)' }}>{s.commission}%</p>
+                  </div>
+                )}
+                <div style={{ flex: 1, background: 'var(--surface-hover)', padding: '0.65rem 0.75rem', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 800, color: isReceptionist ? '#c4b5fd' : 'var(--primary)' }}>
+                    {isReceptionist ? 'GESTIÓN DE TURNOS' : 'ACTIVO EN COLA'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
+      {/* Add New Team Member Modal */}
       {showAddModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <form onSubmit={handleAddStaff} className="card animate-fade-in" style={{ width: '100%', maxWidth: '400px', padding: '2rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800 }}>Nuevo Profesional</h3>
-              <button type="button" onClick={() => setShowAddModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={24} /></button>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
+          <form onSubmit={handleAddStaff} className="card animate-fade-in" style={{ width: '100%', maxWidth: '440px', maxHeight: '90vh', overflowY: 'auto', padding: '1.75rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+              <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0 }}>Nuevo Miembro del Equipo</h3>
+              <button type="button" onClick={() => setShowAddModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                <X size={22} />
+              </button>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
               <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>NOMBRE COMPLETO</label>
-                <input 
-                  type="text" 
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                  TIPO DE ACCESO EN LA APP
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setNewStaff((p) => ({ ...p, accessRole: 'professional', role: p.role === 'Secretaria / Recepción' ? 'Especialista' : p.role }))}
+                    style={{
+                      padding: '0.65rem 0.5rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: newStaff.accessRole !== 'receptionist' ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                      background: newStaff.accessRole !== 'receptionist' ? 'rgba(245,158,11,0.12)' : 'var(--background)',
+                      color: newStaff.accessRole !== 'receptionist' ? 'var(--primary)' : 'var(--text-muted)',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Profesional
+                    <div style={{ fontSize: '0.62rem', fontWeight: 500, opacity: 0.85, marginTop: '2px' }}>Maneja su propia cola y perfil</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewStaff((p) => ({ ...p, accessRole: 'receptionist', role: 'Secretaria / Recepción' }))}
+                    style={{
+                      padding: '0.65rem 0.5rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: newStaff.accessRole === 'receptionist' ? '1.5px solid #8b5cf6' : '1px solid var(--border)',
+                      background: newStaff.accessRole === 'receptionist' ? 'rgba(139,92,246,0.14)' : 'var(--background)',
+                      color: newStaff.accessRole === 'receptionist' ? '#c4b5fd' : 'var(--text-muted)',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Secretaria / Recepción
+                    <div style={{ fontSize: '0.62rem', fontWeight: 500, opacity: 0.85, marginTop: '2px' }}>Gestiona turnos de todo el equipo</div>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>NOMBRE COMPLETO</label>
+                <input
+                  type="text"
                   required
-                  value={newStaff.name}
-                  onChange={e => setNewStaff({ ...newStaff, name: e.target.value })}
-                  style={{ width: '100%', padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                  value={newStaff.name || ''}
+                  onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
+                  style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
                   placeholder="Ej: David Ruiz"
                 />
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>ROL O ESPECIALIDAD</label>
-                <input 
-                  type="text" 
-                  value={newStaff.role}
-                  onChange={e => setNewStaff({ ...newStaff, role: e.target.value })}
-                  style={{ width: '100%', padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
-                  placeholder="Ej: Barbero Senior"
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                  CORREO PARA ACCESO PROPIO (OPCIONAL)
+                </label>
+                <input
+                  type="email"
+                  value={newStaff.email || ''}
+                  onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })}
+                  style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                  placeholder="Ej: david@gmail.com (entrará directo con este correo)"
                 />
               </div>
 
               <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>FOTO DEL PROFESIONAL</label>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>ESPECIALIDAD / TÍTULO</label>
+                <input
+                  type="text"
+                  value={newStaff.role || ''}
+                  onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}
+                  style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                  placeholder="Ej: Especialista Senior"
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>FOTO</label>
                 <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-                  <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'var(--background)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                  <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: 'var(--background)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
                     {newStaff.imageUrl ? (
                       <img src={newStaff.imageUrl} alt="preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     ) : (
-                       <Briefcase size={24} color="var(--text-muted)" />
+                      <Briefcase size={22} color="var(--text-muted)" />
                     )}
                   </div>
                   <div style={{ flex: 1 }}>
-                    <input 
-                      type="file" 
-                      accept="image/*"
-                      onChange={handleFileUpload}
-                      style={{ display: 'none' }}
-                      id="staff-photo-upload"
-                    />
-                    <label 
-                      htmlFor="staff-photo-upload" 
-                      className="btn btn-outline" 
-                      style={{ width: '100%', fontSize: '0.75rem', padding: '0.5rem', cursor: isUploading ? 'wait' : 'pointer' }}
-                    >
+                    <input type="file" accept="image/*" onChange={handleFileUpload} style={{ display: 'none' }} id="staff-photo-upload" />
+                    <label htmlFor="staff-photo-upload" className="btn btn-outline" style={{ width: '100%', fontSize: '0.75rem', padding: '0.5rem', cursor: isUploading ? 'wait' : 'pointer' }}>
                       {isUploading ? 'Subiendo...' : 'Subir desde Dispositivo'}
                     </label>
                   </div>
                 </div>
               </div>
 
-              <div>
-                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>COMISIÓN (%)</label>
-                <input 
-                  type="number" 
-                  min="0"
-                  max="100"
-                  value={newStaff.commission}
-                  onChange={e => setNewStaff({ ...newStaff, commission: Number(e.target.value) })}
-                  style={{ width: '100%', padding: '0.75rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
-                />
-              </div>
+              {newStaff.accessRole !== 'receptionist' && (
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>COMISIÓN (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={newStaff.commission ?? 50}
+                    onChange={(e) => setNewStaff({ ...newStaff, commission: Number(e.target.value) })}
+                    style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                  />
+                </div>
+              )}
             </div>
 
-            <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '2rem', padding: '1rem' }}>Registrar en Equipo</button>
+            <button type="submit" disabled={isSaving} className="btn btn-primary" style={{ width: '100%', marginTop: '1.5rem', padding: '0.9rem', fontWeight: 800 }}>
+              {isSaving ? 'Guardando...' : 'Registrar en Equipo'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Existing Staff Access & Details Modal */}
+      {editingStaff && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '1rem' }}>
+          <form onSubmit={handleSaveStaffAccess} className="card animate-fade-in" style={{ width: '100%', maxWidth: '420px', padding: '1.75rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0 }}>Editar Miembro y Acceso</h3>
+              <button type="button" onClick={() => setEditingStaff(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                <X size={20} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>TIPO DE ACCESO</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setEditingStaff((p) => (p ? { ...p, accessRole: 'professional' } : p))}
+                    style={{
+                      padding: '0.55rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: editingStaff.accessRole !== 'receptionist' ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                      background: editingStaff.accessRole !== 'receptionist' ? 'rgba(245,158,11,0.12)' : 'var(--background)',
+                      color: editingStaff.accessRole !== 'receptionist' ? 'var(--primary)' : 'var(--text-muted)',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Profesional
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingStaff((p) => (p ? { ...p, accessRole: 'receptionist' } : p))}
+                    style={{
+                      padding: '0.55rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: editingStaff.accessRole === 'receptionist' ? '1.5px solid #8b5cf6' : '1px solid var(--border)',
+                      background: editingStaff.accessRole === 'receptionist' ? 'rgba(139,92,246,0.14)' : 'var(--background)',
+                      color: editingStaff.accessRole === 'receptionist' ? '#c4b5fd' : 'var(--text-muted)',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Secretaria / Recepción
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>NOMBRE</label>
+                <input
+                  type="text"
+                  required
+                  value={editingStaff.name}
+                  onChange={(e) => setEditingStaff({ ...editingStaff, name: e.target.value })}
+                  style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>CORREO DE ACCESO</label>
+                <input
+                  type="email"
+                  value={editingStaff.email || ''}
+                  onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })}
+                  placeholder="correo@ejemplo.com"
+                  style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>ESPECIALIDAD / TÍTULO</label>
+                <input
+                  type="text"
+                  value={editingStaff.role}
+                  onChange={(e) => setEditingStaff({ ...editingStaff, role: e.target.value })}
+                  style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                />
+              </div>
+
+              {editingStaff.accessRole !== 'receptionist' && (
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>COMISIÓN (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={editingStaff.commission}
+                    onChange={(e) => setEditingStaff({ ...editingStaff, commission: Number(e.target.value) })}
+                    style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <button type="submit" disabled={isSaving} className="btn btn-primary" style={{ width: '100%', marginTop: '1.5rem', padding: '0.9rem', fontWeight: 800 }}>
+              {isSaving ? 'Guardando...' : 'Guardar Cambios'}
+            </button>
           </form>
         </div>
       )}

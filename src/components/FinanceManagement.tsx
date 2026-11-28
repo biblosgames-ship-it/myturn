@@ -29,6 +29,9 @@ export interface StaffMember {
   role: string;
   commission: number;
   imageUrl?: string;
+  email?: string;
+  userId?: string;
+  accessRole?: 'professional' | 'receptionist';
 }
 
 interface FinanceProps {

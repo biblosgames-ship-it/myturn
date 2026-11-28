@@ -832,23 +832,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
     <div className="superadmin-layout animate-fade-in">
       {/* Sidebar Navigation */}
       <aside className="superadmin-sidebar no-print">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0 1rem' }}>
+        <div className="superadmin-brand-row" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0 1rem' }}>
           <div style={{ 
-            width: '40px', 
-            height: '40px', 
+            width: '36px', 
+            height: '36px', 
             background: 'var(--primary)', 
-            borderRadius: '12px',
+            borderRadius: '10px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: 'black'
+            color: 'black',
+            flexShrink: 0
           }}>
-            <Shield size={24} />
+            <Shield size={20} />
           </div>
-          <span style={{ fontWeight: 900, fontSize: '1.25rem', letterSpacing: '-0.5px' }}>SUPERADMIN</span>
+          <span style={{ fontWeight: 900, fontSize: '1.1rem', letterSpacing: '-0.5px' }}>SUPERADMIN</span>
         </div>
 
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        <nav className="superadmin-nav">
           {[
             { id: 'overview', label: 'Resumen Global', icon: LayoutDashboard },
             { id: 'businesses', label: 'Gestión Negocios', icon: Building2 },
@@ -859,7 +860,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
           ].map(item => (
             <button
               key={item.id}
-              onClick={() => setActiveTab(item.id as any)}
+              onClick={() => {
+                setActiveTab(item.id as any);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -916,7 +920,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
           )}
         </nav>
 
-        <div style={{ marginTop: 'auto', padding: '1rem', background: 'var(--background)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)' }}>
+        <div className="superadmin-session-card" style={{ marginTop: 'auto', padding: '1rem', background: 'var(--background)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)' }}>
           <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>SESIÓN SEGURA</p>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--success)' }} />
@@ -949,7 +953,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
             </header>
 
                 {/* Stats Grid */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.5rem', marginBottom: '3rem' }}>
+                <div className="saas-grid-4" style={{ marginBottom: '2rem' }}>
                   {[
                     { label: 'Ingresos Totales', val: `$${GLOBAL_STATS.totalRevenue.toLocaleString()}`, trend: '+12.5%', icon: CreditCard, color: 'var(--primary)' },
                     { label: 'Negocios Activos', val: GLOBAL_STATS.activeBusinesses, trend: '+4 esta semana', icon: Building2, color: '#3b82f6' },
@@ -971,7 +975,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
               ))}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1.5rem' }}>
+            <div className="saas-grid-2-1">
               <div className="card" style={{ padding: '1.5rem' }}>
                 <h3 style={{ fontSize: '1.125rem', fontWeight: 800, marginBottom: '1.5rem' }}>Actividad de Crecimiento (Mock)</h3>
                 <div style={{ height: '240px', background: 'var(--background)', borderRadius: 'var(--radius-lg)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', padding: '1rem' }}>
@@ -1011,15 +1015,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 <h1 style={{ fontSize: '2rem', fontWeight: 900 }}>Gestión de Negocios</h1>
                 <p style={{ color: 'var(--text-muted)' }}>Supervisa y modera las cuentas profesionales.</p>
               </div>
-              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                <div style={{ position: 'relative' }}>
-                  <Search style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} size={18} />
+              <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center', flexWrap: 'wrap', width: '100%' }}>
+                <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: '280px' }}>
+                  <Search style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} size={18} />
                   <input 
                     type="text" 
                     placeholder="Buscar negocio..." 
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    style={{ padding: '0.75rem 1rem 0.75rem 2.5rem', borderRadius: 'var(--radius-md)', background: 'var(--surface)', border: '1px solid var(--border)', width: '250px' }}
+                    style={{ padding: '0.7rem 0.9rem 0.7rem 2.4rem', borderRadius: 'var(--radius-md)', background: 'var(--surface)', border: '1px solid var(--border)', width: '100%', color: 'var(--text)' }}
                   />
                 </div>
                 
@@ -1140,7 +1144,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                         background: 'var(--surface-hover)', 
                         zIndex: 3, 
                         boxShadow: '-6px 0 12px rgba(0,0,0,0.2)' 
-                      }} className="no-print">ACCIONES</th>
+                      }} className="no-print saas-sticky-actions">ACCIONES</th>
                     </tr>
                   </thead>
                 <tbody>
@@ -1217,7 +1221,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                       <td style={{ padding: '1rem' }}>
                         <span style={{ fontWeight: 800, fontSize: '0.875rem' }}>${isInvite ? '0' : t.revenue.toLocaleString()}</span>
                       </td>
-                      <td style={{ 
+                      <td className="saas-sticky-actions" style={{ 
                         padding: '1rem 1.25rem', 
                         position: 'sticky', 
                         right: 0, 
@@ -1337,7 +1341,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
               <p style={{ color: 'var(--text-muted)' }}>Configura los niveles de servicio y precios para profesionales.</p>
             </header>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '2rem' }}>
+            <div className="saas-grid-3">
               {saasPlans.map((plan, i) => (
                 <div key={i} className="card" style={{ padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', border: plan.name.includes('Professional') ? '2px solid var(--primary)' : '1px solid var(--border)' }}>
                   {plan.name.includes('Professional') && (
@@ -1384,7 +1388,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
               <p style={{ color: 'var(--text-muted)' }}>Gestiona los reportes y averías de clientes Professional y Enterprise.</p>
             </header>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.5rem', marginBottom: '2.5rem' }}>
+            <div className="saas-grid-4" style={{ marginBottom: '2rem' }}>
               {[
                 { label: 'Tickets Abiertos', val: supportTickets.filter(t => t.status === 'open').length, color: '#f59e0b' },
                 { label: 'En Proceso', val: supportTickets.filter(t => t.status === 'in_progress').length, color: '#3b82f6' },
@@ -1708,7 +1712,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
               <p style={{ color: 'var(--text-muted)' }}>Ajustes maestros para toda la infraestructura de MyTurn.</p>
             </header>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }}>
+            <div className="saas-grid-2">
               <div className="card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                 <h3 style={{ fontSize: '1.125rem', fontWeight: 800 }}>Mantenimiento y Alertas</h3>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1829,7 +1833,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
             </header>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <div className="saas-modal-grid-2">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                   <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>PLAN ACTUAL</label>
                   <select 
@@ -1869,7 +1873,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
 
               <div style={{ padding: '1.25rem', background: 'var(--background)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <h4 style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', margin: 0 }}>REGISTRO DE PAGO (OPCIONAL)</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="saas-modal-grid-2">
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                     <label style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)' }}>MONTO</label>
                     <input 
@@ -2484,7 +2488,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="saas-modal-grid-2">
                 <div>
                   <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>BADGE / ETIQUETA</label>
                   <input
@@ -2747,7 +2751,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
             </header>
 
             <form onSubmit={handleCreateProposalTenant} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="saas-modal-grid-2">
                 <div>
                   <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>NOMBRE DEL NEGOCIO *</label>
                   <input
@@ -2775,7 +2779,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="saas-modal-grid-2">
                 <div>
                   <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>RUBRO / INDUSTRIA</label>
                   <select
@@ -2821,7 +2825,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 </span>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="saas-modal-grid-2">
                 <div>
                   <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>PROFESIONAL PRINCIPAL</label>
                   <input

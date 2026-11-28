@@ -36,15 +36,15 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     category: 'Belleza',
     icon: 'Scissors',
     emoji: '💈',
-    defaultBusinessName: 'Barbería El Clásico',
-    defaultProfessionalTitle: 'Barbero Profesional',
-    defaultSlogan: 'Cortes precisos, sin esperar fila.',
+    defaultBusinessName: 'Mi Estilo Barber Shop',
+    defaultProfessionalTitle: 'Barbero Especialista',
+    defaultSlogan: 'Calidad y estilo, sin esperar fila.',
     painPoint: 'Deja de soltar la máquina para contestar "¿tienes hueco hoy?"',
     services: [
-      { name: 'Corte Clásico / Fade', price: 15, duration: 30, icon: 'Scissors', enabled: true },
-      { name: 'Corte + Barba Completo', price: 22, duration: 45, icon: 'Sparkles', enabled: true },
-      { name: 'Perfilado de Barba y Cejas', price: 10, duration: 20, icon: 'Scissors', enabled: true },
-      { name: 'Corte Niño', price: 12, duration: 25, icon: 'Smile', enabled: true }
+      { name: 'Corte Clásico / Fade', price: 500, duration: 30, icon: 'Scissors', enabled: true },
+      { name: 'Corte + Barba Completo', price: 750, duration: 45, icon: 'Sparkles', enabled: true },
+      { name: 'Corte Especial + Diseño', price: 1000, duration: 60, icon: 'Crown', enabled: true },
+      { name: 'Corte de Niño', price: 400, duration: 25, icon: 'Smile', enabled: true }
     ]
   },
   {
