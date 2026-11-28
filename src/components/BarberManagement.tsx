@@ -11,6 +11,22 @@ import {
 import { supabase } from '../lib/supabase';
 import { isGlobalAdminEmail } from '../lib/adminConfig';
 import { compressImage, formatBytes } from '../lib/imageCompression';
+import { BUSINESS_NICHE_PRESETS, getPresetById } from '../lib/businessPresets';
+
+const resolveNicheIdFromTenant = (category?: string | null, industry?: string | null): string => {
+  const raw = `${industry || ''} ${category || ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (raw.includes('salon') || raw.includes('una') || raw.includes('nail') || raw.includes('estetic')) return 'salon';
+  if (raw.includes('barber')) return 'barberia';
+  if (raw.includes('clinic') || raw.includes('salud') || raw.includes('bienestar') || raw.includes('dental')) return 'clinica';
+  if (raw.includes('vehic') || raw.includes('auto') || raw.includes('taller') || raw.includes('lavado')) return 'vehiculos';
+  if (raw.includes('fitness') || raw.includes('gimnasio') || raw.includes('entrenador')) return 'fitness';
+  if (raw.includes('profesional') || raw.includes('asesor') || raw.includes('consultor')) return 'profesional';
+  return 'barberia';
+};
 
 export interface CustomPromotion {
   id: string;
@@ -95,6 +111,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
     professionalName: '',
     professionalTitle: '',
     logo: '',
+    coverUrl: '',
     color: '#f59e0b',
     slogan: '',
     showReviews: true,
@@ -104,13 +121,15 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
     mapUrl: '',
     ratingValue: 5.0,
     reviewsCount: 1,
-    category: 'Belleza',
+    category: 'barberia',
     requireConfirmation: false,
     enableCustomForm: false,
     customFormConfig: [] as CustomField[]
   });
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [brandCompressionNotice, setBrandCompressionNotice] = useState<string | null>(null);
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverCompressionNotice, setCoverCompressionNotice] = useState<string | null>(null);
   const [staffImageFile, setStaffImageFile] = useState<File | null>(null);
   const [mainStaffId, setMainStaffId] = useState<string | null>(null);
   const [staffImageUrl, setStaffImageUrl] = useState<string>('');
@@ -176,6 +195,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
           professionalName: tenant.professional_name || '',
           professionalTitle: tenant.professional_title || '',
           logo: tenant.logo || tenant.logo_url || '',
+          coverUrl: tenant.cover_url || '',
           color: tenant.color || '#f59e0b',
           slogan: tenant.slogan || '',
           showReviews: tenant.show_reviews ?? true,
@@ -185,7 +205,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
           mapUrl: tenant.map_url || '',
           ratingValue: tenant.rating_value || 5.0,
           reviewsCount: tenant.reviews_count || 1,
-          category: tenant.category || 'Belleza',
+          category: resolveNicheIdFromTenant(tenant.category, tenant.industry),
           requireConfirmation: tenant.require_confirmation ?? false,
           enableCustomForm: tenant.enable_custom_form ?? false,
           customFormConfig: tenant.custom_form_config || []
@@ -284,6 +304,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
       const targetTenantId = tenantId;
 
       let finalLogoUrl = brand.logo;
+      let finalCoverUrl = brand.coverUrl;
 
       // 1. Upload Logo if changed
       if (logoFile) {
@@ -304,6 +325,26 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         finalLogoUrl = `${publicUrl}?t=${Date.now()}`;
       }
 
+      // 1b. Upload Cover Photo if changed
+      if (coverFile) {
+        const coverExt = coverFile.name.split('.').pop() || 'webp';
+        const coverPath = `${tenantId}_cover.${coverExt}`;
+
+        const { error: coverUploadError } = await supabase.storage
+          .from('logos')
+          .upload(coverPath, coverFile, { upsert: true });
+
+        if (coverUploadError) throw coverUploadError;
+
+        const { data: { publicUrl: coverPublicUrl } } = supabase.storage
+          .from('logos')
+          .getPublicUrl(coverPath);
+
+        finalCoverUrl = `${coverPublicUrl}?t=${Date.now()}`;
+      }
+
+      const selectedPreset = getPresetById(brand.category);
+
       // 2. Update Tenant Branding & Settings
       const basePayload: any = { 
         name: brand.name,
@@ -318,7 +359,9 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         map_url: brand.mapUrl,
         rating_value: brand.ratingValue,
         reviews_count: brand.reviewsCount,
-        category: brand.category,
+        category: selectedPreset.category,
+        industry: selectedPreset.label,
+        cover_url: finalCoverUrl || null,
         require_confirmation: brand.requireConfirmation,
         enable_custom_form: brand.enableCustomForm,
         custom_form_config: brand.customFormConfig,
@@ -336,16 +379,18 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
       }).eq('id', tenantId);
 
       if (resLogoUrl.error) {
-        // Fallback: try 'logo' column if logo_url does not exist
-        if (resLogoUrl.error.message.includes('logo_url')) {
-          const resLogo = await supabase.from('tenants').update({ 
-            ...basePayload,
-            logo: finalLogoUrl 
-          }).eq('id', tenantId);
-          tenantError = resLogo.error;
-        } else {
-          tenantError = resLogoUrl.error;
+        // Fallback if cover_url or logo_url column doesn't exist yet
+        const retryPayload: any = { ...basePayload };
+        if (resLogoUrl.error.message?.includes('cover_url')) {
+          delete retryPayload.cover_url;
         }
+        if (resLogoUrl.error.message?.includes('logo_url')) {
+          retryPayload.logo = finalLogoUrl;
+        } else {
+          retryPayload.logo_url = finalLogoUrl;
+        }
+        const resFallback = await supabase.from('tenants').update(retryPayload).eq('id', tenantId);
+        tenantError = resFallback.error;
       }
 
       if (tenantError) {
@@ -694,6 +739,128 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                {/* Business Cover Photo Upload + Live Directory Card Preview */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                      FOTO DEL LOCAL / PORTADA (DIRECTORIO DE CLIENTES)
+                    </label>
+                    <label
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        color: '#09090b',
+                        background: 'var(--primary)',
+                        padding: '0.32rem 0.75rem',
+                        borderRadius: '999px',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem'
+                      }}
+                    >
+                      <ImageIcon size={13} />
+                      {brand.coverUrl ? 'Cambiar Foto del Local' : 'Subir Foto del Local'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            try {
+                              const compressed = await compressImage(file, { maxWidth: 1200, maxHeight: 720, quality: 0.82 });
+                              setCoverFile(compressed.file);
+                              setBrand((prev) => ({ ...prev, coverUrl: compressed.previewUrl }));
+                              setCoverCompressionNotice(`✓ ${formatBytes(compressed.originalSize)} → ${formatBytes(compressed.compressedSize)} (-${compressed.savingsPercent}%)`);
+                            } catch {
+                              setCoverFile(file);
+                              setBrand((prev) => ({ ...prev, coverUrl: URL.createObjectURL(file) }));
+                            }
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Live Preview of how Clients see this card in the Directory */}
+                  <div
+                    style={{
+                      position: 'relative',
+                      borderRadius: '18px',
+                      overflow: 'hidden',
+                      height: '155px',
+                      border: '1px solid rgba(255,255,255,0.14)',
+                      background: brand.coverUrl
+                        ? '#09090b'
+                        : `radial-gradient(circle at top right, ${brand.color || '#f59e0b'}35, #141418 70%)`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'flex-end'
+                    }}
+                  >
+                    {brand.coverUrl && (
+                      <img
+                        src={brand.coverUrl}
+                        alt="Portada del local"
+                        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    )}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        background:
+                          'linear-gradient(180deg, rgba(9,9,11,0.12) 0%, rgba(9,9,11,0.38) 45%, rgba(9,9,11,0.95) 100%)'
+                      }}
+                    />
+                    <div
+                      style={{
+                        position: 'relative',
+                        zIndex: 2,
+                        padding: '0.85rem 1rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.7rem'
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '36px',
+                          height: '36px',
+                          borderRadius: '50%',
+                          overflow: 'hidden',
+                          border: `1.5px solid ${brand.color || '#f59e0b'}`,
+                          background: '#09090b',
+                          flexShrink: 0,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }}
+                      >
+                        {brand.logo ? (
+                          <img src={brand.logo} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : (
+                          <Scissors size={15} color={brand.color || '#f59e0b'} />
+                        )}
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: '0.92rem', fontWeight: 900, color: '#ffffff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {brand.name || 'Nombre de tu Negocio'}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: '#d4d4d8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {brand.address || 'Agrega tu ubicación abajo para mostrarla aquí'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  {coverCompressionNotice && (
+                    <span style={{ fontSize: '0.66rem', color: 'var(--success)', fontWeight: 700 }}>
+                      {coverCompressionNotice}
+                    </span>
+                  )}
+                </div>
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                   <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>NOMBRE DEL NEGOCIO</label>
                   <input 
@@ -776,15 +943,11 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                       onChange={(e) => setBrand({...brand, category: e.target.value})}
                       style={{ width: '100%', padding: '0.75rem', background: 'var(--background)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', color: 'var(--text)', fontSize: '0.875rem', fontWeight: 600 }}
                     >
-                      <option value="Belleza">Belleza</option>
-                      <option value="Salud / Bienestar">Salud / Bienestar</option>
-                      <option value="Vehículos">Vehículos</option>
-                      <option value="Servicios Profesionales">Servicios Profesionales</option>
-                      <option value="Educación">Educación</option>
-                      <option value="Servicios del Hogar">Servicios del Hogar</option>
-                      <option value="Eventos/entretenimiento">Eventos/entretenimiento</option>
-                      <option value="Fitness">Fitness</option>
-                      <option value="Servicios especiales">Servicios especiales</option>
+                      {BUSINESS_NICHE_PRESETS.map((niche) => (
+                        <option key={niche.id} value={niche.id}>
+                          {niche.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
