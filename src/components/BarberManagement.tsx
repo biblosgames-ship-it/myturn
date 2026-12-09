@@ -310,20 +310,27 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
       if (!tenantId) throw new Error('No tenant found');
       const targetTenantId = tenantId;
 
-      let finalLogoUrl = brand.logo;
-      let finalCoverUrl = brand.coverUrl;
+      let finalLogoUrl = brand.logo && !brand.logo.startsWith('blob:') ? brand.logo : '';
+      let finalCoverUrl = brand.coverUrl && !brand.coverUrl.startsWith('blob:') ? brand.coverUrl : '';
 
-      // 1. Upload Logo if changed
+      const sanitizeExt = (name?: string, fallback = 'webp') => {
+        const raw = (name || '').split('.').pop()?.toLowerCase() || fallback;
+        return /^[a-z0-9]{2,5}$/.test(raw) ? raw : fallback;
+      };
+
+      // 1. Upload Logo if changed (read bytes into memory so mobile File handles never expire)
       if (logoFile) {
-        const fileExt = logoFile.name.split('.').pop();
-        const fileName = `${tenantId}.${fileExt}`;
-        const filePath = `${fileName}`;
+        const fileExt = sanitizeExt(logoFile.name, 'webp');
+        const filePath = `${tenantId}.${fileExt}`;
+        const logoBytes = new Blob([await logoFile.arrayBuffer()], { type: logoFile.type || 'image/webp' });
 
         const { error: uploadError } = await supabase.storage
           .from('logos')
-          .upload(filePath, logoFile, { upsert: true });
+          .upload(filePath, logoBytes, { upsert: true, contentType: logoFile.type || 'image/webp' });
 
-        if (uploadError) throw uploadError;
+        if (uploadError) {
+          throw new Error(`No se pudo subir el logo (${uploadError.message}). Revisa tu conexión e intenta de nuevo.`);
+        }
 
         const { data: { publicUrl } } = supabase.storage
           .from('logos')
@@ -334,14 +341,17 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
 
       // 1b. Upload Cover Photo if changed
       if (coverFile) {
-        const coverExt = coverFile.name.split('.').pop() || 'webp';
+        const coverExt = sanitizeExt(coverFile.name, 'webp');
         const coverPath = `${tenantId}_cover.${coverExt}`;
+        const coverBytes = new Blob([await coverFile.arrayBuffer()], { type: coverFile.type || 'image/webp' });
 
         const { error: coverUploadError } = await supabase.storage
           .from('logos')
-          .upload(coverPath, coverFile, { upsert: true });
+          .upload(coverPath, coverBytes, { upsert: true, contentType: coverFile.type || 'image/webp' });
 
-        if (coverUploadError) throw coverUploadError;
+        if (coverUploadError) {
+          throw new Error(`No se pudo subir la foto de portada (${coverUploadError.message}). Revisa tu conexión e intenta de nuevo.`);
+        }
 
         const { data: { publicUrl: coverPublicUrl } } = supabase.storage
           .from('logos')
@@ -415,19 +425,14 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         throw new Error(`Error al actualizar configuración: ${tenantError.message}`);
       }
 
-      // 2. Pre-sync User identity in public.users to ensure RLS compliance
+      // 2. Sync owner display name on own profile (never mutates role or tenant_id from client)
       try {
         const { data: { user: currentUser } } = await supabase.auth.getUser();
-        if (currentUser) {
-          const userEmail = (currentUser.email || '').toLowerCase().trim();
-          const isGlobalAdmin = isGlobalAdminEmail(userEmail);
-          
-          await supabase.from('users').upsert({
-            id: currentUser.id,
-            tenant_id: tenantId,
-            role: isGlobalAdmin ? 'superadmin' : 'owner',
-            full_name: brand.professionalName || brand.name || 'Propietario'
-          });
+        if (currentUser && (brand.professionalName || brand.name)) {
+          await supabase
+            .from('users')
+            .update({ full_name: brand.professionalName || brand.name })
+            .eq('id', currentUser.id);
         }
       } catch (syncErr) {
         console.warn('Pre-service sync notice:', syncErr);
@@ -471,19 +476,11 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         let { error: upError } = await supabase.from('services').upsert(toUpsert);
         
         if (upError && upError.message?.includes('row-level security')) {
-          // Attempt retry after healing user tenant link
+          // Re-verify legitimate business membership on the server and retry once
           try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (user) {
-              const isAdmin = isGlobalAdminEmail(user.email);
-              await supabase.from('users').upsert({
-                id: user.id,
-                tenant_id: tenantId,
-                role: isAdmin ? 'superadmin' : 'owner'
-              });
-              const retryUpsert = await supabase.from('services').upsert(toUpsert);
-              upError = retryUpsert.error;
-            }
+            await supabase.rpc('sync_my_business_membership');
+            const retryUpsert = await supabase.from('services').upsert(toUpsert);
+            upError = retryUpsert.error;
           } catch (retryErr) {
             console.warn('RLS retry failed:', retryErr);
           }
@@ -499,16 +496,21 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
       }
 
       // 4. Update Staff Profile (Solo business sync)
-      let finalStaffUrl = staffImageUrl;
+      let finalStaffUrl = staffImageUrl && !staffImageUrl.startsWith('blob:') ? staffImageUrl : '';
       if (staffImageFile) {
         if (staffImageFile.size > 500 * 1024) throw new Error("La foto del profesional excede los 500KB.");
         
-        const sExt = staffImageFile.name.split('.').pop();
-        const sName = `${tenantId}_pro_v1.${sExt}`; // Use fixed name with versioning/upsert to avoid bloat
+        const sExt = sanitizeExt(staffImageFile.name, 'webp');
+        const sName = `${tenantId}_pro_v1.${sExt}`;
         const sPath = `${tenantId}/${sName}`;
+        const staffBytes = new Blob([await staffImageFile.arrayBuffer()], { type: staffImageFile.type || 'image/webp' });
 
-        const { error: sUpError } = await supabase.storage.from('staff-avatars').upload(sPath, staffImageFile, { upsert: true });
-        if (sUpError) throw sUpError;
+        const { error: sUpError } = await supabase.storage
+          .from('staff-avatars')
+          .upload(sPath, staffBytes, { upsert: true, contentType: staffImageFile.type || 'image/webp' });
+        if (sUpError) {
+          throw new Error(`No se pudo subir la foto del profesional (${sUpError.message}).`);
+        }
 
         const { data: { publicUrl } } = supabase.storage.from('staff-avatars').getPublicUrl(sPath);
         finalStaffUrl = `${publicUrl}?t=${Date.now()}`;
@@ -741,8 +743,9 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                           setBrand({...brand, logo: compressed.previewUrl});
                           setBrandCompressionNotice(`✓ ${formatBytes(compressed.originalSize)} ➔ ${formatBytes(compressed.compressedSize)} (-${compressed.savingsPercent}%)`);
                         } catch (err) {
-                          setLogoFile(file);
-                          setBrand({...brand, logo: URL.createObjectURL(file)});
+                          const safeFile = new File([await file.arrayBuffer()], file.name, { type: file.type });
+                          setLogoFile(safeFile);
+                          setBrand({...brand, logo: URL.createObjectURL(safeFile)});
                         }
                       }
                     }}
@@ -791,8 +794,9 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                               setBrand((prev) => ({ ...prev, coverUrl: compressed.previewUrl }));
                               setCoverCompressionNotice(`✓ ${formatBytes(compressed.originalSize)} → ${formatBytes(compressed.compressedSize)} (-${compressed.savingsPercent}%)`);
                             } catch {
-                              setCoverFile(file);
-                              setBrand((prev) => ({ ...prev, coverUrl: URL.createObjectURL(file) }));
+                              const safeFile = new File([await file.arrayBuffer()], file.name, { type: file.type });
+                              setCoverFile(safeFile);
+                              setBrand((prev) => ({ ...prev, coverUrl: URL.createObjectURL(safeFile) }));
                             }
                           }
                         }}
@@ -908,12 +912,19 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                         type="file" 
                         accept="image/*" 
                         style={{ display: 'none' }} 
-                        onChange={(e) => {
+                        onChange={async (e) => {
                           const file = e.target.files?.[0];
                           if (file) {
-                            if (file.size > 500 * 1024) return alert("Máximo 500KB");
-                            setStaffImageFile(file);
-                            setStaffImageUrl(URL.createObjectURL(file));
+                            try {
+                              const compressed = await compressImage(file, { maxWidth: 400, maxHeight: 400, quality: 0.82 });
+                              setStaffImageFile(compressed.file);
+                              setStaffImageUrl(compressed.previewUrl);
+                            } catch {
+                              if (file.size > 500 * 1024) return alert("Máximo 500KB");
+                              const safeFile = new File([await file.arrayBuffer()], file.name, { type: file.type });
+                              setStaffImageFile(safeFile);
+                              setStaffImageUrl(URL.createObjectURL(safeFile));
+                            }
                           }
                         }}
                       />

@@ -598,6 +598,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
       
       if (error) throw error;
 
+      // Load private claim tokens (vaulted out of public tenants table in v66)
+      const claimTokenMap = new Map<string, string>();
+      try {
+        const { data: tokenRows } = await supabase.rpc('superadmin_get_claim_tokens');
+        if (Array.isArray(tokenRows)) {
+          tokenRows.forEach((r: any) => {
+            if (r?.tenant_id && r?.token) claimTokenMap.set(r.tenant_id, r.token);
+          });
+        }
+      } catch {
+        // Fallback to t.claim_token if v66 is not yet applied
+      }
+
       if (tData) {
         setTenants(tData.map(t => ({
           id: t.id || Math.random().toString(),
@@ -612,7 +625,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
           expiryDate: (t.expiry_date || new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()).split('T')[0],
           isFeatured: Boolean(t.is_featured),
           featuredBadge: t.featured_badge || 'DESTACADO',
-          claimToken: t.claim_token,
+          claimToken: claimTokenMap.get(t.id) || t.claim_token,
           ownerPhone: t.owner_phone,
           slug: t.slug,
           professionalName: t.professional_name

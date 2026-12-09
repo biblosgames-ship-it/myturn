@@ -117,70 +117,25 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
 
         if (authData.user) {
           const slug = slugify(businessName || 'Mi Negocio');
-          // 2. Create or Update the Tenant (Business)
-          let tenantId;
-          if (inviteTenantId) {
-            // Update the existing invitation record
-            const { data: tenantData, error: tenantError } = await supabase.from('tenants').update({
-              name: businessName || 'Mi Negocio',
-              slug: slug,
-              plan_id: 'Free',
-              expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-              owner: email 
-            }).eq('id', inviteTenantId).select().single();
-            
-            if (tenantError) {
-              // Fallback if slug is taken
-              const uniqueSlug = `${slug}-${Math.random().toString(36).substring(7)}`;
-              const { data: retryData, error: retryError } = await supabase.from('tenants').update({
-                name: businessName || 'Mi Negocio',
-                slug: uniqueSlug,
-                plan_id: 'Free',
-                expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-                owner: email 
-              }).eq('id', inviteTenantId).select().single();
-              if (retryError) throw retryError;
-              tenantId = retryData.id;
+          // 2. Provision or Redeem Business securely via server-verified RPC
+          if (authData.session) {
+            if (inviteTenantId && inviteCode.trim()) {
+              const { error: redeemErr } = await supabase.rpc('redeem_invite_code', {
+                p_invite_code: inviteCode.trim(),
+                p_business_name: businessName || 'Mi Negocio',
+                p_slug: slug
+              });
+              if (redeemErr) throw redeemErr;
             } else {
-              tenantId = tenantData.id;
+              const { error: provErr } = await supabase.rpc('provision_my_business', {
+                p_name: businessName || 'Mi Negocio',
+                p_slug: slug,
+                p_industry: 'General',
+                p_category: 'Belleza',
+                p_professional_name: businessName || 'Propietario'
+              });
+              if (provErr) throw provErr;
             }
-          } else {
-            const { data: tenantData, error: tenantError } = await supabase.from('tenants').insert({
-              name: businessName || 'Mi Negocio',
-              slug: slug,
-              industry: 'General',
-              plan_id: 'Free',
-              expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-              owner: email
-            }).select().single();
-
-            if (tenantError) {
-              // Fallback if slug is taken
-              const uniqueSlug = `${slug}-${Math.random().toString(36).substring(7)}`;
-              const { data: retryData, error: retryError } = await supabase.from('tenants').insert({
-                name: businessName || 'Mi Negocio',
-                slug: uniqueSlug,
-                industry: 'General',
-                plan_id: 'Free',
-                expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-                owner: email
-              }).select().single();
-              if (retryError) throw retryError;
-              tenantId = retryData.id;
-            } else {
-              tenantId = tenantData.id;
-            }
-          }
-
-          // 3. Link the User to the Tenant
-          if (tenantId) {
-            const { error: userError } = await supabase.from('users').upsert({
-              id: authData.user.id,
-              tenant_id: tenantId,
-              full_name: businessName || 'Propietario',
-              role: 'owner'
-            });
-            if (userError) throw userError;
           }
 
           localStorage.setItem('myturn_new_business_onboarding', 'true');
@@ -189,6 +144,7 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
           if (authData.session) {
             onSuccess();
           } else {
+            localStorage.setItem('myturn_pending_barber_setup', 'true');
             setErrorMsg('¡Cuenta creada! Revisa tu bandeja de entrada para confirmar tu correo antes de iniciar sesión.');
             setMode('login');
           }

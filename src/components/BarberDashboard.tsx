@@ -552,7 +552,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     return () => { supabase.removeChannel(channel); };
   }, [tenantId, alarmEnabled, alarmAudio]);
 
-  // 1. Resolve Tenant Identity (Only once on mount)
+  // 1. Resolve Tenant Identity (Only once on mount — server-verified, never trusts localStorage for non-admins)
   useEffect(() => {
     const resolveIdentity = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -560,47 +560,55 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
         setUserEmail(user.email || '');
         setCurrentUserId(user.id);
         try {
-          const { data: userData } = await supabase.from('users').select('tenant_id, role').eq('id', user.id).maybeSingle();
-          const userEmail = (user.email || '').toLowerCase().trim();
-          const isGlobalAdmin = isGlobalAdminEmail(userEmail) || userData?.role === 'superadmin';
+          const cleanEmail = (user.email || '').toLowerCase().trim();
+          const isGlobalAdmin = isGlobalAdminEmail(cleanEmail);
+
+          // Sync membership securely on the server first (auto-links verified owner/staff emails)
+          let resolvedRole: string | null = null;
+          let resolvedTenantId: string | null = null;
+
+          try {
+            const { data: synced, error: rpcErr } = await supabase.rpc('sync_my_business_membership');
+            if (!rpcErr && synced) {
+              resolvedRole = (synced as any).role || null;
+              resolvedTenantId = (synced as any).tenant_id || null;
+            }
+          } catch {
+            // Fallback below if v66 migration has not yet been executed
+          }
+
+          if (!resolvedTenantId && !resolvedRole) {
+            const { data: userData } = await supabase
+              .from('users')
+              .select('tenant_id, role')
+              .eq('id', user.id)
+              .maybeSingle();
+            resolvedRole = userData?.role || null;
+            resolvedTenantId = userData?.tenant_id || null;
+          }
+
           if (isGlobalAdmin) {
             setUserRole('superadmin');
-          } else if (userData?.role) {
-            setUserRole(userData.role);
+          } else if (resolvedRole) {
+            setUserRole(resolvedRole);
           }
 
-          const saTenantId = localStorage.getItem('myturn_superadmin_selected_tenant');
-          let currentTenantId = saTenantId || userData?.tenant_id;
+          // Only JWT-verified Global Admins may impersonate a selected tenant from SuperAdminDashboard
+          const saTenantId = isGlobalAdmin
+            ? localStorage.getItem('myturn_superadmin_selected_tenant')
+            : null;
+          const allowedBusinessRoles = ['owner', 'barber', 'staff', 'receptionist', 'superadmin'];
+          const hasBusinessAccess =
+            isGlobalAdmin ||
+            (Boolean(resolvedTenantId) &&
+              allowedBusinessRoles.includes((resolvedRole || '').toLowerCase()));
 
-          if (!currentTenantId) {
-            const { data: allTenants } = await supabase.from('tenants').select('id').limit(1);
-            if (allTenants && allTenants.length > 0) {
-              currentTenantId = allTenants[0].id;
-              if (!isGlobalAdmin) {
-                await supabase.from('users').upsert({
-                  id: user.id,
-                  tenant_id: currentTenantId,
-                  role: 'owner',
-                  full_name: 'Propietario'
-                });
-              }
-            }
-          }
+          const currentTenantId = hasBusinessAccess ? (saTenantId || resolvedTenantId) : null;
 
           if (currentTenantId) {
             setTenantId(currentTenantId);
-            // Auto-heal public.users with current tenant and role for RLS permissions
-            try {
-              await supabase.from('users').upsert({
-                id: user.id,
-                tenant_id: currentTenantId,
-                role: isGlobalAdmin ? 'superadmin' : (userData?.role || 'owner')
-              });
-            } catch (uSyncErr) {
-              console.warn('Dashboard user sync notice:', uSyncErr);
-            }
           } else {
-            setIsLoading(false); // No tenant found even after healing
+            setIsLoading(false);
           }
         } catch (error) {
           console.error("Critical identity resolver error:", error);
@@ -2125,25 +2133,23 @@ const getPlanCapabilities = (planName: string) => {
           textAlign: 'center'
         }}>
           <ShieldAlert size={64} color="#ef4444" style={{ marginBottom: '1.5rem' }} />
-          <h1 style={{ fontSize: '2rem', fontWeight: 900, color: 'white', marginBottom: '1rem' }}>SISTEMA DESVINCULADO</h1>
+          <h1 style={{ fontSize: '2rem', fontWeight: 900, color: 'white', marginBottom: '1rem' }}>SIN NEGOCIO VINCULADO</h1>
           <p style={{ color: 'rgba(255,255,255,0.7)', maxWidth: '500px', marginBottom: '2rem' }}>
-            Tu usuario no está conectado a ningún negocio. Pulsa el botón de abajo para conectarte al negocio principal y restaurar la sincronización.
+            Tu cuenta no tiene un negocio asignado todavía. Si fuiste invitado como dueño o colaborador, verifica tu acceso o crea tu propio negocio desde el asistente.
           </p>
           <button 
             className="btn btn-primary" 
-            style={{ padding: '1.25rem 3rem', fontSize: '1.125rem', fontWeight: 800 }}
+            style={{ padding: '1.1rem 2.25rem', fontSize: '1rem', fontWeight: 800 }}
             onClick={async () => {
-              const { data } = await supabase.from('tenants').select('id').limit(1).single();
-              if (data) {
-                const { data: { user } } = await supabase.auth.getUser();
-                if (user) {
-                  await supabase.from('users').upsert({ id: user.id, tenant_id: data.id, role: 'owner', full_name: 'Propietario' });
-                  window.location.reload();
-                }
+              const { data: synced } = await supabase.rpc('sync_my_business_membership');
+              if ((synced as any)?.tenant_id) {
+                window.location.reload();
+              } else {
+                window.location.href = '/empezar';
               }
             }}
           >
-            VINCULAR MI CUENTA AHORA
+            VERIFICAR ACCESO O CREAR MI NEGOCIO
           </button>
         </div>
       )}

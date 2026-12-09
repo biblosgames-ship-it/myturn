@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { User, LayoutDashboard, Menu, X, Phone, LogOut, Loader2, Sparkles, Rocket } from 'lucide-react';
 import { ClientView } from './components/ClientView';
 import { BarberAuth } from './components/BarberAuth';
@@ -29,6 +29,9 @@ const SETUP_PATHS = ['empezar', 'crear-negocio'];
 
 function App() {
   const [view, setView] = useState<AppView>('landing');
+  const viewRef = useRef<AppView>('landing');
+  const activeUserIdRef = useRef<string | null>(null);
+  const initialRouteDoneRef = useRef<boolean>(false);
   const [tenant, setTenant] = useState<{ id: string, name: string } | null>(null);
   const [setupPrefill, setSetupPrefill] = useState<{ businessName?: string; nicheId?: string }>({});
   const [activeClaimToken, setActiveClaimToken] = useState<string | null>(() => {
@@ -87,6 +90,7 @@ function App() {
   };
 
   const handleSetView = (newView: AppView) => {
+    viewRef.current = newView;
     setView(newView);
     if (newView === 'barber' || newView === 'superadmin' || newView === 'client') {
       localStorage.setItem('myturn_last_view', newView);
@@ -98,7 +102,7 @@ function App() {
       } else if (newView === 'guided_setup' && !SETUP_PATHS.includes(currentPath)) {
         window.history.pushState({}, '', '/empezar');
       } else if (
-        (newView === 'client' || newView === 'landing' || newView === 'barber') &&
+        (newView === 'client' || newView === 'landing' || newView === 'barber' || newView === 'superadmin') &&
         (LANDING_PATHS.includes(currentPath) || SETUP_PATHS.includes(currentPath))
       ) {
         window.history.pushState({}, '', '/');
@@ -106,6 +110,10 @@ function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
+
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
 
   const openGuidedSetup = (prefill?: { businessName?: string; nicheId?: string }) => {
     if (prefill) setSetupPrefill(prefill);
@@ -140,8 +148,9 @@ function App() {
       setView('guided_setup');
     } else {
       const savedView = localStorage.getItem('myturn_last_view');
-      if (savedView === 'barber' || savedView === 'superadmin' || savedView === 'client') {
-        setView(savedView as AppView);
+      // Never pre-mount 'superadmin' from localStorage before auth confirms isGlobalAdminEmail
+      if (savedView === 'client') {
+        setView('client');
       }
     }
 
@@ -151,36 +160,52 @@ function App() {
 
   // 2. Real Auth Check & Routing
   useEffect(() => {
-    const path = window.location.pathname.replace(/^\/|\/$/g, '');
-    const lowerPath = path.toLowerCase();
-    if (lowerPath === 'reset-password') {
+    const initialPath = window.location.pathname.replace(/^\/|\/$/g, '');
+    const initialLowerPath = initialPath.toLowerCase();
+    if (initialLowerPath === 'reset-password') {
+      viewRef.current = 'reset_password';
       setView('reset_password');
       setLoading(false);
       return;
     }
 
-    const isReservedPublicRoute = LANDING_PATHS.includes(lowerPath) || SETUP_PATHS.includes(lowerPath);
-    if (LANDING_PATHS.includes(lowerPath)) {
+    if (LANDING_PATHS.includes(initialLowerPath)) {
+      viewRef.current = 'business_landing';
       setView('business_landing');
-    } else if (SETUP_PATHS.includes(lowerPath)) {
+    } else if (SETUP_PATHS.includes(initialLowerPath)) {
+      viewRef.current = 'guided_setup';
       setView('guided_setup');
-    } else if (path && path !== '') {
-      setTenant({ id: path, name: '' });
+    } else if (initialPath && initialPath !== '') {
+      setTenant({ id: initialPath, name: '' });
+      viewRef.current = 'client';
       setView('client');
     }
 
-    const routeSession = async (session: any) => {
+    const routeSession = async (session: any, event?: string) => {
+      // Always read the LIVE URL path (never stale mount closure)
+      const currentPath = window.location.pathname.replace(/^\/|\/$/g, '');
+      const currentLowerPath = currentPath.toLowerCase();
+      const isCurrentLandingRoute = LANDING_PATHS.includes(currentLowerPath);
+      const isCurrentSetupRoute = SETUP_PATHS.includes(currentLowerPath);
+      const isCurrentReservedRoute = isCurrentLandingRoute || isCurrentSetupRoute;
+
       if (!session?.user) {
+        activeUserIdRef.current = null;
+        initialRouteDoneRef.current = true;
         const params = new URLSearchParams(window.location.search);
         const barberId = params.get('barber');
         if (barberId) {
           setTenant({ id: barberId, name: '' });
+          viewRef.current = 'client';
           setView('client');
-        } else if (LANDING_PATHS.includes(lowerPath)) {
+        } else if (isCurrentLandingRoute || viewRef.current === 'business_landing') {
+          viewRef.current = 'business_landing';
           setView('business_landing');
-        } else if (SETUP_PATHS.includes(lowerPath)) {
+        } else if (isCurrentSetupRoute || viewRef.current === 'guided_setup') {
+          viewRef.current = 'guided_setup';
           setView('guided_setup');
-        } else if (!path && localStorage.getItem('myturn_last_view') === 'landing') {
+        } else if (!currentPath && localStorage.getItem('myturn_last_view') === 'landing') {
+          viewRef.current = 'landing';
           setView('landing');
         }
         setLoading(false);
@@ -199,79 +224,72 @@ function App() {
       const isBarberRegistration = localStorage.getItem('myturn_pending_barber_setup') === 'true';
       const savedView = localStorage.getItem('myturn_last_view');
 
-      // 0. Guided Setup Wizard Return (e.g., right after Google OAuth signup)
-      if (isGuidedSetupPending) {
+      // Guard: Never hijack the active view on background token refresh, metadata update,
+      // or Supabase re-emitting SIGNED_IN/INITIAL_SESSION on tab focus / app switch for the same user.
+      const isBackgroundRefreshEvent = event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED';
+      const isSameUserRefocus =
+        initialRouteDoneRef.current &&
+        activeUserIdRef.current === session.user.id &&
+        !isGuidedSetupPending &&
+        !isBarberRegistration;
+
+      if (isBackgroundRefreshEvent || isSameUserRefocus) {
+        activeUserIdRef.current = session.user.id;
+        setLoading(false);
+        return;
+      }
+
+      activeUserIdRef.current = session.user.id;
+      initialRouteDoneRef.current = true;
+
+      // 0. Guided Setup Wizard Return or Active Wizard (never kick user out while creating a business)
+      if (isGuidedSetupPending || isCurrentSetupRoute || viewRef.current === 'guided_setup') {
         localStorage.removeItem('myturn_pending_barber_setup');
+        viewRef.current = 'guided_setup';
         setView('guided_setup');
         setLoading(false);
         return;
       }
 
-      // If user explicitly navigated to /para-negocios or /empezar, respect that view
-      if (isReservedPublicRoute) {
-        setView(LANDING_PATHS.includes(lowerPath) ? 'business_landing' : 'guided_setup');
+      // If user explicitly navigated to /para-negocios, respect that view
+      if (isCurrentReservedRoute || viewRef.current === 'business_landing') {
+        const nextView = isCurrentSetupRoute ? 'guided_setup' : 'business_landing';
+        viewRef.current = nextView;
+        setView(nextView);
         setLoading(false);
         return;
       }
 
-      // 1. Explicit Barber / Business Registration (Takes top priority)
+      // 1. Explicit Barber / Business Registration (Server-verified RPC)
       if (isBarberRegistration) {
         localStorage.removeItem('myturn_pending_barber_setup');
         const rawName = session.user.user_metadata?.full_name 
           ? `Barbería de ${session.user.user_metadata.full_name.split(' ')[0]}`
           : 'Mi Negocio';
         const baseSlug = rawName.toLowerCase().trim().replace(/[^\w\s-]/g, '').replace(/[\s_-]+/g, '-');
-        const uniqueSlug = `${baseSlug}-${Math.random().toString(36).substring(2, 7)}`;
 
-        let newTenantId: string | null = null;
         try {
-          const { data: tData, error: tErr } = await supabase.from('tenants').insert({
-            name: rawName,
-            slug: uniqueSlug,
-            industry: 'General',
-            plan_id: 'Free',
-            expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-            owner: session.user.email
-          }).select().single();
-
-          if (tData) {
-            newTenantId = tData.id;
-          } else {
-            console.error("Error creating tenant:", tErr);
-            const { data: fallbackT } = await supabase.from('tenants').insert({
-              name: rawName,
-              slug: uniqueSlug,
-              plan_id: 'Free',
-              expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-            }).select().single();
-            if (fallbackT) newTenantId = fallbackT.id;
+          const { data: newTenantId } = await supabase.rpc('provision_my_business', {
+            p_name: rawName,
+            p_slug: baseSlug,
+            p_industry: 'General',
+            p_category: 'Belleza',
+            p_professional_name: session.user.user_metadata?.full_name || 'Propietario',
+            p_phone: session.user.phone || null
+          });
+          if (newTenantId) {
+            setTenant({ id: newTenantId as string, name: rawName });
           }
         } catch (err) {
-          console.error("Tenant creation error:", err);
+          console.error('Business provisioning error:', err);
         }
 
-        const roleToSet = isGlobalAdmin ? 'superadmin' : 'owner';
-        try {
-          await supabase.from('users').upsert({
-            id: session.user.id,
-            role: roleToSet,
-            tenant_id: newTenantId,
-            full_name: session.user.user_metadata?.full_name || 'Propietario',
-            phone: session.user.phone || null
-          });
-        } catch (err) {
-          console.error("User upsert error:", err);
-        }
-
-        if (newTenantId) {
-          setTenant({ id: newTenantId, name: rawName });
-        }
         handleSetView('barber');
         setLoading(false);
         return;
       }
 
-      // 2. Global Admin Normal Login (portal or direct)
+      // 2. Global Admin Normal Login (Verified by authorized JWT email)
       if (isGlobalAdmin) {
         if (savedView === 'barber') {
           handleSetView('barber');
@@ -280,217 +298,59 @@ function App() {
         }
         setLoading(false);
         try {
-          supabase.from('users').upsert({
-            id: session.user.id,
-            role: 'superadmin',
-            full_name: session.user.user_metadata?.full_name || 'Super Admin',
-            phone: session.user.phone || null
-          }).then();
+          supabase.rpc('sync_my_business_membership').then();
         } catch (e) {
-          console.error("Async upsert error:", e);
+          console.error('Admin sync error:', e);
         }
         return;
       }
 
-      // 3. Regular users
+      // 3. Regular users — server-verified membership resolution (never mutates role/tenant from client)
       try {
-        let { data: userData, error: fetchError } = await supabase
-          .from('users')
-          .select('role, tenant_id')
-          .eq('id', session.user.id)
-          .maybeSingle();
+        let userData: { role?: string | null; tenant_id?: string | null; tenant_name?: string | null; tenant_slug?: string | null } | null = null;
 
-        if (fetchError) console.error('Error fetching user data:', fetchError);
-
-        // Check if there is an unlinked business assigned to this email!
-        const cleanUserEmail = (session.user.email || '').toLowerCase().trim();
-        if (cleanUserEmail && (!userData || !userData.tenant_id || userData.role === 'client')) {
-          try {
-            let matchedTenant = null;
-
-            // Attempt 1: check owner_email
-            const { data: tEmailData } = await supabase
-              .from('tenants')
-              .select('id, name, slug')
-              .ilike('owner_email', cleanUserEmail)
-              .limit(1);
-
-            if (tEmailData && tEmailData.length > 0) {
-              matchedTenant = tEmailData[0];
-            } else {
-              // Attempt 2: check owner
-              const { data: tOwnerData } = await supabase
-                .from('tenants')
-                .select('id, name, slug')
-                .ilike('owner', cleanUserEmail)
-                .limit(1);
-              if (tOwnerData && tOwnerData.length > 0) {
-                matchedTenant = tOwnerData[0];
-              }
-            }
-
-            if (matchedTenant) {
-              const { data: linkedUser } = await supabase.from('users').upsert({
-                id: session.user.id,
-                tenant_id: matchedTenant.id,
-                role: 'owner',
-                full_name: session.user.user_metadata?.full_name || 'Propietario',
-                phone: session.user.phone || null
-              }).select().single();
-
-              if (linkedUser) {
-                userData = linkedUser;
-                setTenant({ id: matchedTenant.id, name: matchedTenant.name });
-                if (matchedTenant.slug) localStorage.setItem('myturn_active_business_slug', matchedTenant.slug);
-                localStorage.setItem('myturn_last_view', 'barber');
-                handleSetView('barber');
-                setLoading(false);
-                return;
-              }
-            } else {
-              // Attempt 3: check invited staff_members (independent Professional or Receptionist/Secretary)
-              const { data: staffMatches } = await supabase
-                .from('staff_members')
-                .select('id, tenant_id, name, access_role, user_id')
-                .ilike('email', cleanUserEmail)
-                .limit(1);
-
-              if (staffMatches && staffMatches.length > 0) {
-                const matchedStaff = staffMatches[0] as any;
-                const assignedRole = matchedStaff.access_role === 'receptionist' ? 'receptionist' : 'staff';
-
-                if (!matchedStaff.user_id) {
-                  await supabase
-                    .from('staff_members')
-                    .update({ user_id: session.user.id })
-                    .eq('id', matchedStaff.id);
-                }
-
-                const { data: linkedStaffUser } = await supabase
-                  .from('users')
-                  .upsert({
-                    id: session.user.id,
-                    tenant_id: matchedStaff.tenant_id,
-                    role: assignedRole,
-                    full_name: matchedStaff.name || session.user.user_metadata?.full_name || 'Profesional',
-                    phone: session.user.phone || null
-                  })
-                  .select()
-                  .single();
-
-                if (linkedStaffUser) {
-                  userData = linkedStaffUser;
-                  const { data: staffTenant } = await supabase
-                    .from('tenants')
-                    .select('id, name, slug')
-                    .eq('id', matchedStaff.tenant_id)
-                    .maybeSingle();
-
-                  setTenant({ id: matchedStaff.tenant_id, name: staffTenant?.name || '' });
-                  if (staffTenant?.slug) localStorage.setItem('myturn_active_business_slug', staffTenant.slug);
-                  localStorage.setItem('myturn_last_view', 'barber');
-                  handleSetView('barber');
-                  setLoading(false);
-                  return;
-                }
-              }
-            }
-          } catch (autoLinkErr) {
-            console.warn('Auto-link check notice:', autoLinkErr);
-          }
+        const { data: synced, error: syncErr } = await supabase.rpc('sync_my_business_membership');
+        if (!syncErr && synced) {
+          userData = synced as any;
+        } else {
+          // Graceful fallback if v66 RPC not yet applied
+          const { data: fallbackUser } = await supabase
+            .from('users')
+            .select('role, tenant_id')
+            .eq('id', session.user.id)
+            .maybeSingle();
+          userData = fallbackUser;
         }
 
-        // If user document is missing and they entered from barber view, auto-provision business
-        if (!userData) {
-          if (savedView === 'barber') {
-            const rawName = `Negocio de ${session.user.user_metadata?.full_name?.split(' ')[0] || 'Propietario'}`;
-            const baseSlug = rawName.toLowerCase().trim().replace(/[^\w\s-]/g, '').replace(/[\s_-]+/g, '-');
-            const uniqueSlug = `${baseSlug}-${Math.random().toString(36).substring(2, 7)}`;
-            
-            let newTenantId = null;
-            const autoTenantPayload: any = {
-              name: rawName,
-              slug: uniqueSlug,
-              industry: 'General',
-              plan_id: 'Free',
-              expiry_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-              professional_name: session.user.user_metadata?.full_name || 'Propietario'
-            };
-            let { data: tData, error: tErr } = await supabase.from('tenants').insert({
-              ...autoTenantPayload,
-              owner: session.user.email,
-              owner_email: session.user.email
-            }).select().single();
-
-            if (tErr && (tErr.message?.includes("'owner'") || tErr.code === 'PGRST204')) {
-              const retry = await supabase.from('tenants').insert(autoTenantPayload).select().single();
-              tData = retry.data;
-            }
-
-            if (tData) newTenantId = tData.id;
-
-            const { data: newUser } = await supabase.from('users').upsert({
-              id: session.user.id,
-              role: 'owner',
-              tenant_id: newTenantId,
-              full_name: session.user.user_metadata?.full_name || 'Propietario',
-              phone: session.user.phone || null
-            }).select().single();
-            userData = newUser;
-          } else {
-            const { data: newUser } = await supabase.from('users').upsert({
-              id: session.user.id,
-              role: 'client',
-              tenant_id: null,
-              full_name: session.user.user_metadata?.full_name || 'Cliente',
-              phone: session.user.phone || null
-            }).select().single();
-            userData = newUser;
-          }
+        if (userData?.tenant_slug) {
+          localStorage.setItem('myturn_active_business_slug', userData.tenant_slug);
         }
 
-        if (userData) {
-          if (userData.role === 'superadmin' || userData.role === 'admin') {
-            if (savedView === 'barber' && userData.tenant_id) {
-              if (!path) handleSetView('barber');
-            } else {
-              handleSetView('superadmin');
-            }
-          } else if (
-            userData.role === 'owner' ||
-            userData.role === 'barber' ||
-            userData.role === 'staff' ||
-            userData.role === 'receptionist' ||
-            savedView === 'barber'
-          ) {
-            if (!path) handleSetView('barber');
-          } else if (userData.role === 'client') {
-            const savedSlug = localStorage.getItem('myturn_active_business_slug');
-            if (!path && savedView === 'client' && savedSlug) {
-              setTenant({ id: savedSlug, name: '' });
-              handleSetView('client');
-            } else if (!path) {
-              handleSetView('landing');
-            }
-          } else {
-            if (!path) handleSetView('barber');
-          }
+        const resolvedRole = (userData?.role || 'client').toLowerCase();
+        const hasBusinessRole =
+          Boolean(userData?.tenant_id) &&
+          ['owner', 'barber', 'staff', 'receptionist'].includes(resolvedRole);
 
-          if (userData.tenant_id && !path) {
-            setTenant({ id: userData.tenant_id, name: '' });
+        if (hasBusinessRole) {
+          if (userData?.tenant_id && !currentPath) {
+            setTenant({ id: userData.tenant_id, name: userData.tenant_name || '' });
+          }
+          if (!currentPath) {
+            localStorage.setItem('myturn_last_view', 'barber');
+            handleSetView('barber');
           }
         } else {
-          if (savedView === 'barber') {
-            handleSetView('barber');
-          } else {
+          const savedSlug = localStorage.getItem('myturn_active_business_slug');
+          if (!currentPath && savedView === 'client' && savedSlug) {
+            setTenant({ id: savedSlug, name: '' });
+            handleSetView('client');
+          } else if (!currentPath) {
             handleSetView('landing');
           }
         }
       } catch (err) {
         console.error('Routing processing error:', err);
-        if (savedView === 'barber') {
-          handleSetView('barber');
-        } else {
+        if (!currentPath) {
           handleSetView('landing');
         }
       } finally {
@@ -500,20 +360,26 @@ function App() {
 
     // 1. Initial check
     supabase.auth.getSession().then(({ data: { session } }) => {
-      routeSession(session);
+      routeSession(session, 'INITIAL_SESSION');
     }).catch((err) => {
       console.error('Session get error:', err);
       setLoading(false);
     });
 
     // 2. Auth listener for real-time changes and OAuth redirects
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: any) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, session: any) => {
       if (session?.user) {
-        routeSession(session);
+        routeSession(session, event);
       } else {
+        activeUserIdRef.current = null;
         setUser(null);
-        setView('landing');
-        localStorage.removeItem('myturn_last_view');
+        if (event === 'SIGNED_OUT') {
+          localStorage.removeItem('myturn_last_view');
+          const currentLowerPath = window.location.pathname.replace(/^\/|\/$/g, '').toLowerCase();
+          if (!LANDING_PATHS.includes(currentLowerPath) && !SETUP_PATHS.includes(currentLowerPath)) {
+            handleSetView('landing');
+          }
+        }
         setLoading(false);
       }
     });
@@ -621,7 +487,10 @@ function App() {
             onSwitchToLogin={() => handleSetView('barber_login')}
           />
         );
-      case 'superadmin': 
+      case 'superadmin':
+        if (!user || !isGlobalAdminEmail(user.email)) {
+          return <BarberAuth isSuperAdmin onSuccess={() => handleSetView('superadmin')} />;
+        }
         return <SuperAdminDashboard onSwitchToBarber={(tid) => {
           if (tid) {
             setTenant({ id: tid, name: '' });
@@ -637,7 +506,15 @@ function App() {
             onStartGuidedSetup={() => openGuidedSetup()}
           />
         );
-      case 'barber': 
+      case 'barber':
+        if (!user) {
+          return (
+            <BarberAuth
+              onSuccess={() => handleSetView('barber')}
+              onStartGuidedSetup={() => openGuidedSetup()}
+            />
+          );
+        }
         return <BarberDashboard onSwitchToAdmin={() => handleSetView('superadmin')} />;
       case 'client': 
         return (

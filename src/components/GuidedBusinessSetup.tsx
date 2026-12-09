@@ -60,6 +60,7 @@ const DEFAULT_DAYS: DaySchedule[] = [
 ];
 
 const PREFILL_STORAGE_KEY = 'myturn_guided_prefill';
+const DRAFT_STORAGE_KEY = 'myturn_guided_setup_draft';
 
 export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
   initialBusinessName,
@@ -78,17 +79,30 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
     }
   })();
 
-  const startNicheId = initialNicheId || storedPrefill?.nicheId || 'barberia';
+  // Recover in-progress draft (protects progress if mobile browser reloads when switching apps)
+  const storedDraft = (() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const startNicheId = storedDraft?.nicheId || initialNicheId || storedPrefill?.nicheId || 'barberia';
   const startPreset = getPresetById(startNicheId);
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const initialRestoredStep: 1 | 2 | 3 | 4 | 5 =
+    storedDraft?.step && storedDraft.step >= 1 && storedDraft.step <= 4 ? storedDraft.step : 1;
+
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(initialRestoredStep);
   const [initializingSession, setInitializingSession] = useState(true);
 
   // Step 1: Account State
   const [authUser, setAuthUser] = useState<any>(null);
   const [tenantId, setTenantId] = useState<string | null>(null);
-  const [ownerFullName, setOwnerFullName] = useState('');
-  const [email, setEmail] = useState('');
+  const [ownerFullName, setOwnerFullName] = useState<string>(storedDraft?.ownerFullName || '');
+  const [email, setEmail] = useState<string>(storedDraft?.email || '');
   const [password, setPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -97,28 +111,75 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
   // Step 2: Business Identity State
   const [nicheId, setNicheId] = useState<string>(startNicheId);
   const [businessName, setBusinessName] = useState<string>(
-    initialBusinessName || storedPrefill?.businessName || ''
+    storedDraft?.businessName || initialBusinessName || storedPrefill?.businessName || ''
   );
   const [customSlug, setCustomSlug] = useState<string>(
-    slugifyBusinessName(initialBusinessName || storedPrefill?.businessName || '')
+    storedDraft?.customSlug || slugifyBusinessName(storedDraft?.businessName || initialBusinessName || storedPrefill?.businessName || '')
   );
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [whatsappPhone, setWhatsappPhone] = useState('');
-  const [address, setAddress] = useState('');
+  const [slugTouched, setSlugTouched] = useState<boolean>(Boolean(storedDraft?.slugTouched));
+  const [whatsappPhone, setWhatsappPhone] = useState<string>(storedDraft?.whatsappPhone || '');
+  const [address, setAddress] = useState<string>(storedDraft?.address || '');
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string>('');
 
   // Step 3: Services State
   const [services, setServices] = useState<StarterService[]>(
-    startPreset.services.map((s) => ({ ...s, enabled: true }))
+    Array.isArray(storedDraft?.services) && storedDraft.services.length > 0
+      ? storedDraft.services
+      : startPreset.services.map((s) => ({ ...s, enabled: true }))
   );
 
   // Step 4: Schedule State
-  const [openTime, setOpenTime] = useState('09:00');
-  const [closeTime, setCloseTime] = useState('19:00');
-  const [scheduleDays, setScheduleDays] = useState<DaySchedule[]>(DEFAULT_DAYS);
+  const [openTime, setOpenTime] = useState<string>(storedDraft?.openTime || '09:00');
+  const [closeTime, setCloseTime] = useState<string>(storedDraft?.closeTime || '19:00');
+  const [scheduleDays, setScheduleDays] = useState<DaySchedule[]>(
+    Array.isArray(storedDraft?.scheduleDays) && storedDraft.scheduleDays.length === 7
+      ? storedDraft.scheduleDays
+      : DEFAULT_DAYS
+  );
   const [savingBusiness, setSavingBusiness] = useState(false);
   const [saveError, setSaveError] = useState('');
+
+  // Auto-save wizard draft while in steps 1-4 so leaving the tab/app never loses work
+  useEffect(() => {
+    if (step === 5) return;
+    try {
+      localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          step,
+          nicheId,
+          businessName,
+          customSlug,
+          slugTouched,
+          ownerFullName,
+          email,
+          whatsappPhone,
+          address,
+          services,
+          openTime,
+          closeTime,
+          scheduleDays
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    step,
+    nicheId,
+    businessName,
+    customSlug,
+    slugTouched,
+    ownerFullName,
+    email,
+    whatsappPhone,
+    address,
+    services,
+    openTime,
+    closeTime,
+    scheduleDays
+  ]);
 
   // Step 5: Launch & Share State
   const [publishedSlug, setPublishedSlug] = useState('');
@@ -174,8 +235,8 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
             .eq('id', session.user.id)
             .maybeSingle();
 
-          if (userRow?.full_name) setOwnerFullName(userRow.full_name);
-          if (userRow?.phone) setWhatsappPhone(userRow.phone);
+          if (userRow?.full_name && !storedDraft?.ownerFullName) setOwnerFullName(userRow.full_name);
+          if (userRow?.phone && !storedDraft?.whatsappPhone) setWhatsappPhone(userRow.phone);
 
           if (userRow?.tenant_id) {
             setTenantId(userRow.tenant_id);
@@ -186,14 +247,21 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
               .maybeSingle();
 
             if (existingTenant) {
-              // Only prefill from DB if user didn't pass a fresher name from landing page
-              if (!initialBusinessName && !storedPrefill?.businessName && existingTenant.name && !existingTenant.name.startsWith('Barbería de ') && !existingTenant.name.startsWith('Negocio de ')) {
+              // Only prefill from DB if user didn't pass a fresher name or draft
+              if (
+                !storedDraft?.businessName &&
+                !initialBusinessName &&
+                !storedPrefill?.businessName &&
+                existingTenant.name &&
+                !existingTenant.name.startsWith('Barbería de ') &&
+                !existingTenant.name.startsWith('Negocio de ')
+              ) {
                 setBusinessName(existingTenant.name);
               }
             }
           }
-          // Skip straight to Step 2!
-          setStep(2);
+          // Skip Step 1 if already authenticated, but preserve restored Step 2/3/4
+          setStep((prev) => (prev === 1 ? 2 : prev));
         }
       } catch (err) {
         console.warn('Session check in wizard:', err);
@@ -204,9 +272,34 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
     checkSession();
   }, []);
 
-  // Helper: create initial tenant row with 30-day Professional free trial
+  // Helper: create initial tenant row with 30-day Professional free trial via hardened server RPC
   const ensureTenantProvisioned = async (userObj: any, fallbackBizName: string): Promise<string> => {
-    // 1. Check if user already has a tenant
+    const baseName = fallbackBizName.trim() || `Negocio de ${ownerFullName.split(' ')[0] || 'Propietario'}`;
+    const baseSlug = slugifyBusinessName(customSlug || baseName) || 'mi-negocio';
+
+    // Preferred: server-verified SECURITY DEFINER RPC (safe under v66 RLS & trigger guards)
+    const { data: rpcTenantId, error: rpcErr } = await supabase.rpc('provision_my_business', {
+      p_name: baseName,
+      p_slug: baseSlug,
+      p_industry: activePreset.label,
+      p_category: activePreset.category,
+      p_professional_name: ownerFullName.trim() || userObj.user_metadata?.full_name || 'Propietario',
+      p_professional_title: activePreset.defaultProfessionalTitle,
+      p_slogan: activePreset.defaultSlogan,
+      p_phone: whatsappPhone.trim() || null
+    });
+
+    if (!rpcErr && rpcTenantId) {
+      return rpcTenantId as string;
+    }
+
+    // Fallback only if v66 migration has not yet been applied
+    const isMissingRpc =
+      rpcErr?.code === 'PGRST202' || rpcErr?.message?.toLowerCase().includes('provision_my_business');
+    if (rpcErr && !isMissingRpc) {
+      throw rpcErr;
+    }
+
     const { data: existingUser } = await supabase
       .from('users')
       .select('tenant_id')
@@ -217,8 +310,6 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       return existingUser.tenant_id;
     }
 
-    const baseName = fallbackBizName.trim() || `Negocio de ${ownerFullName.split(' ')[0] || 'Propietario'}`;
-    const baseSlug = slugifyBusinessName(baseName) || 'mi-negocio';
     const uniqueSlug = `${baseSlug}-${Math.random().toString(36).substring(2, 6)}`;
     const trialExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
@@ -366,8 +457,9 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       setLogoFile(compressed.file);
       setLogoPreview(compressed.previewUrl);
     } catch {
-      setLogoFile(rawFile);
-      setLogoPreview(URL.createObjectURL(rawFile));
+      const safeFile = new File([await rawFile.arrayBuffer()], rawFile.name, { type: rawFile.type });
+      setLogoFile(safeFile);
+      setLogoPreview(URL.createObjectURL(safeFile));
     }
   };
 
@@ -420,25 +512,26 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       const activeTenantId = tenantId || (await ensureTenantProvisioned(currentUser, businessName));
       setTenantId(activeTenantId);
 
-      // Ensure user row is properly linked before RLS-protected writes
-      const isAdmin = isGlobalAdminEmail(currentUser.email);
-      await supabase.from('users').upsert({
-        id: currentUser.id,
-        tenant_id: activeTenantId,
-        role: isAdmin ? 'superadmin' : 'owner',
-        full_name: ownerFullName.trim() || currentUser.user_metadata?.full_name || 'Propietario',
-        phone: whatsappPhone.trim() || null
-      });
+      // Update only non-privileged profile fields (role & tenant_id are managed server-side)
+      await supabase
+        .from('users')
+        .update({
+          full_name: ownerFullName.trim() || currentUser.user_metadata?.full_name || 'Propietario',
+          phone: whatsappPhone.trim() || null
+        })
+        .eq('id', currentUser.id);
 
-      // Optional logo upload
+      // Optional logo upload (copy into RAM blob + sanitized extension so mobile uploads never fail)
       let uploadedLogoUrl: string | undefined;
       if (logoFile) {
         try {
-          const ext = logoFile.name.split('.').pop() || 'png';
+          const rawExt = (logoFile.name.split('.').pop() || 'webp').toLowerCase();
+          const ext = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'webp';
           const filePath = `${activeTenantId}.${ext}`;
+          const logoBytes = new Blob([await logoFile.arrayBuffer()], { type: logoFile.type || 'image/webp' });
           const { error: upErr } = await supabase.storage
             .from('logos')
-            .upload(filePath, logoFile, { upsert: true });
+            .upload(filePath, logoBytes, { upsert: true, contentType: logoFile.type || 'image/webp' });
           if (!upErr) {
             const { data: { publicUrl: logoPublic } } = supabase.storage
               .from('logos')
@@ -560,10 +653,11 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         console.warn('Starter staff creation notice:', staffErr);
       }
 
-      // Clear temporary onboarding flags (user already completed guided setup!)
+      // Clear temporary onboarding flags & draft (user already completed guided setup!)
       localStorage.removeItem('myturn_guided_setup_pending');
       localStorage.removeItem('myturn_pending_barber_setup');
       localStorage.removeItem(PREFILL_STORAGE_KEY);
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
       localStorage.removeItem('myturn_new_business_onboarding');
       localStorage.setItem('myturn_business_tour_completed', 'true');
       localStorage.setItem('myturn_active_business_slug', resolvedSlug);
@@ -572,7 +666,14 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       setStep(5);
     } catch (err: any) {
       console.error('Error publishing business:', err);
-      setSaveError(err.message || 'No pudimos guardar tu negocio. Intenta de nuevo.');
+      const rawMsg = String(err?.message || '');
+      if (rawMsg.toLowerCase().includes('failed to fetch') || rawMsg.toLowerCase().includes('load failed')) {
+        setSaveError(
+          'No se pudo conectar con el servidor de Supabase (Failed to fetch). Verifica tu conexión a internet o que tu proyecto en Supabase esté activo, y vuelve a pulsar Guardar.'
+        );
+      } else {
+        setSaveError(rawMsg || 'No pudimos guardar tu negocio. Intenta de nuevo.');
+      }
     } finally {
       setSavingBusiness(false);
     }
@@ -636,7 +737,10 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
           <button
             type="button"
-            onClick={onBackToLanding}
+            onClick={() => {
+              localStorage.removeItem(DRAFT_STORAGE_KEY);
+              onBackToLanding();
+            }}
             style={{
               background: 'none',
               border: 'none',

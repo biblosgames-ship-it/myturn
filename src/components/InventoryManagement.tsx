@@ -159,7 +159,7 @@ export const InventoryManagement: React.FC<InventoryManagementProps> = ({ tenant
     setIsUploadingImage(true);
     try {
       const compressed = await compressImage(file, { maxWidth: 450, maxHeight: 450, quality: 0.85 });
-      const fileName = `products/prod_${Date.now()}_${Math.random().toString(36).substring(7)}.webp`;
+      const fileName = `${tenantId}/products/prod_${Date.now()}_${Math.random().toString(36).substring(7)}.webp`;
 
       // Try uploading to 'logos' bucket
       const { error: upErr } = await supabase.storage.from('logos').upload(fileName, compressed.file, {

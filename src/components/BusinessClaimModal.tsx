@@ -26,16 +26,25 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
       setLoading(true);
       setError(null);
       try {
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claimToken);
-        const baseQuery = supabase
-          .from('tenants')
-          .select('id, name, slug, logo, logo_url, industry, plan_id, professional_name, claim_token, status');
-        
-        const { data, error: fetchErr } = isUuid
-          ? await baseQuery.or(`claim_token.eq.${claimToken},id.eq.${claimToken}`).maybeSingle()
-          : await baseQuery.eq('claim_token', claimToken).maybeSingle();
+        // Resolve business strictly via server-side secret claim_token RPC (never accepts arbitrary tenant UUIDs)
+        const { data: rpcData, error: rpcErr } = await supabase.rpc('get_business_for_claim', {
+          p_claim_token: claimToken
+        });
 
-        if (fetchErr) throw fetchErr;
+        let data: any = rpcData;
+
+        // Legacy fallback only if v66 RPC is not yet deployed on DB
+        if (rpcErr && (rpcErr.code === 'PGRST202' || rpcErr.message?.toLowerCase().includes('get_business_for_claim'))) {
+          const { data: legacyData, error: fetchErr } = await supabase
+            .from('tenants')
+            .select('id, name, slug, logo, logo_url, industry, plan_id, professional_name, status')
+            .eq('claim_token', claimToken)
+            .maybeSingle();
+          if (fetchErr) throw fetchErr;
+          data = legacyData;
+        } else if (rpcErr) {
+          throw rpcErr;
+        }
 
         if (!data) {
           setError('El enlace de vinculación no es válido, ha caducado o el negocio ya fue reclamado.');
@@ -103,50 +112,22 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
         throw new Error('No se pudo verificar la sesión de usuario.');
       }
 
-      // 1. Link Tenant to Owner email and clear claim_token
-      let { error: updateTenantErr } = await supabase
-        .from('tenants')
-        .update({
-          owner: cleanEmail,
-          owner_email: cleanEmail,
-          status: 'active',
-          claim_token: null
-        })
-        .eq('id', tenant.id);
+      // 1. Atomically verify claim_token, link owner & consume token on the server
+      const { data: claimResult, error: claimRpcErr } = await supabase.rpc('claim_business_by_token', {
+        p_claim_token: claimToken,
+        p_full_name: fullName || 'Propietario'
+      });
 
-      if (updateTenantErr && (updateTenantErr.message?.includes("'owner'") || updateTenantErr.code === 'PGRST204')) {
-        const retry = await supabase
-          .from('tenants')
-          .update({
-            status: 'active',
-            claim_token: null
-          })
-          .eq('id', tenant.id);
-        updateTenantErr = retry.error;
+      if (claimRpcErr) {
+        throw new Error(claimRpcErr.message || 'No se pudo validar el enlace de vinculación.');
       }
 
-      if (updateTenantErr) {
-        console.warn('Tenant update warning:', updateTenantErr);
-      }
+      const claimedTenantId = (claimResult as any)?.tenant_id || tenant.id;
 
-      // 2. Link user to tenant with owner role in users table
-      const { error: upsertUserErr } = await supabase
-        .from('users')
-        .upsert({
-          id: userId,
-          tenant_id: tenant.id,
-          role: 'owner',
-          full_name: fullName || 'Propietario'
-        });
-
-      if (upsertUserErr) {
-        console.warn('User upsert warning:', upsertUserErr);
-      }
-
-      // 3. Set persistent view to barber dashboard
+      // 2. Set persistent view to barber dashboard
       localStorage.setItem('myturn_last_view', 'barber');
 
-      // 4. Clean query params from URL
+      // 3. Clean query params from URL
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('claim');
@@ -155,7 +136,7 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
         // Fallback
       }
 
-      onSuccess(tenant.id);
+      onSuccess(claimedTenantId);
     } catch (err: any) {
       console.error('Claim submit error:', err);
       setSubmitError(err.message || 'Error al vincular el negocio.');
