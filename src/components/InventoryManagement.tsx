@@ -857,7 +857,7 @@ export const InventoryManagement: React.FC<InventoryManagementProps> = ({ tenant
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
           <Tag size={18} color="var(--primary)" />
           <h4 style={{ fontSize: '0.9rem', fontWeight: 800, margin: 0, textTransform: 'uppercase' }}>
-            ¿Cómo funciona la venta de productos en MyTurn?
+            ¿Cómo funciona la venta de productos en Mi Turno?
           </h4>
         </div>
         <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>

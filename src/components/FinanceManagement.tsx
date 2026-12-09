@@ -447,7 +447,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
           </div>
 
           <div class="footer">
-            <p>Generado automáticamente por MyTurn SaaS • Sistema de Gestión y Fidelización Inteligente</p>
+            <p>Generado automáticamente por Mi Turno SaaS • Sistema de Gestión y Fidelización Inteligente</p>
           </div>
           <script>
             window.onload = () => { window.print(); };
@@ -486,7 +486,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
         <div style="text-align: center; border-top: 1px solid black; padding-top: 20px;">
           <div style="height: 40px; border-bottom: 1px solid black; width: 150px; margin: 0 auto 10px;"></div>
           <div style="font-weight: 800; font-size: 0.8rem;">FIRMA AUTORIZADA</div>
-          <p style="font-size: 0.7rem; margin-top: 20px;">Generado por MyTurn SaaS</p>
+          <p style="font-size: 0.7rem; margin-top: 20px;">Generado por Mi Turno SaaS</p>
         </div>
       </div>
     `;
@@ -1409,7 +1409,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
             </div>
             
             <p style={{ textAlign: 'center', fontSize: '0.65rem', color: '#aaa', marginTop: '1.5rem' }}>
-              Generado por MyTurn SaaS - Inteligencia para tu negocio
+              Generado por Mi Turno SaaS - Inteligencia para tu negocio
             </p>
           </div>
         </div>

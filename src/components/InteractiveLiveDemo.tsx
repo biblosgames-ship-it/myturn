@@ -584,11 +584,13 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
     roleView === 'pro' && proCompletedCount > 0 && Boolean(userApt) && !checkoutApt && !receiptData;
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative', width: '100%', maxWidth: '470px', minWidth: 0, margin: '0 auto' }}>
       <div
         className="landing-glass-card"
         style={{
-          padding: '1.15rem',
+          width: '100%',
+          minWidth: 0,
+          padding: 'clamp(0.75rem, 3vw, 1.15rem)',
           borderColor:
             roleView === 'pro'
               ? 'rgba(59, 130, 246, 0.45)'
@@ -606,27 +608,28 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            flexWrap: 'wrap',
             marginBottom: '0.75rem',
-            gap: '0.5rem'
+            gap: '0.45rem'
           }}
         >
           <span
             style={{
-              fontSize: '0.72rem',
+              fontSize: '0.7rem',
               fontWeight: 800,
               color: roleView === 'pro' ? '#60a5fa' : '#fbbf24',
               textTransform: 'uppercase',
-              letterSpacing: '0.06em',
+              letterSpacing: '0.05em',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.35rem'
+              gap: '0.32rem'
             }}
           >
             <Sparkles size={13} />
             Demo Interactiva • Caso Real
           </span>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <button
               type="button"
               onClick={handleResetDemo}
@@ -675,9 +678,9 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: '0.5rem',
-            padding: '0.3rem',
+            gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+            gap: '0.4rem',
+            padding: '0.28rem',
             borderRadius: '14px',
             background: '#09090b',
             border: '1px solid rgba(255,255,255,0.09)',
@@ -689,7 +692,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
             onClick={() => setRoleView('client')}
             className={shouldPulseClientTab ? 'demo-pulse-gold' : undefined}
             style={{
-              padding: '0.65rem 0.75rem',
+              padding: '0.62rem 0.45rem',
               borderRadius: '11px',
               border:
                 roleView === 'client'
@@ -703,16 +706,17 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                   : 'transparent',
               color: roleView === 'client' ? '#09090b' : '#e4e4e7',
               fontWeight: 900,
-              fontSize: '0.82rem',
+              fontSize: 'clamp(0.73rem, 3.2vw, 0.82rem)',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '0.45rem',
+              gap: '0.35rem',
+              whiteSpace: 'nowrap',
               transition: 'all 0.2s'
             }}
           >
-            <User size={15} />
+            <User size={14} />
             Soy Cliente
             {userApt && roleView === 'pro' && (
               <span
@@ -735,7 +739,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
             onClick={() => setRoleView('pro')}
             className={shouldPulseProTab ? 'demo-pulse-blue' : undefined}
             style={{
-              padding: '0.65rem 0.75rem',
+              padding: '0.62rem 0.45rem',
               borderRadius: '11px',
               border:
                 roleView === 'pro'
@@ -749,17 +753,18 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                   : 'transparent',
               color: roleView === 'pro' ? '#ffffff' : '#e4e4e7',
               fontWeight: 900,
-              fontSize: '0.82rem',
+              fontSize: 'clamp(0.73rem, 3.2vw, 0.82rem)',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: '0.45rem',
+              gap: '0.35rem',
+              whiteSpace: 'nowrap',
               transition: 'all 0.2s',
               position: 'relative'
             }}
           >
-            <Scissors size={15} />
+            <Scissors size={14} />
             Soy Profesional
             {userApt && roleView === 'client' && (
               <span
@@ -786,7 +791,9 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
             background: '#09090b',
             border: '1px solid rgba(255,255,255,0.09)',
             borderRadius: '20px',
-            padding: '1rem',
+            padding: 'clamp(0.7rem, 2.8vw, 1rem)',
+            width: '100%',
+            minWidth: 0,
             minHeight: '475px',
             display: 'flex',
             flexDirection: 'column',
@@ -801,12 +808,14 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.4rem',
               paddingBottom: '0.6rem',
               borderBottom: '1px solid rgba(255,255,255,0.07)'
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <img src="/logo-minurno-5.png" alt="MyTurn" style={{ height: '20px', width: 'auto' }} />
+              <img src="/logo-minurno-5.png" alt="Mi Turno" style={{ height: '20px', width: 'auto' }} />
               <span
                 style={{
                   fontSize: '0.78rem',
@@ -815,7 +824,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                   color: roleView === 'pro' ? '#60a5fa' : '#f59e0b'
                 }}
               >
-                MYTURN
+                MI TURNO
               </span>
             </div>
             <span
@@ -1051,7 +1060,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                     <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#a1a1aa', letterSpacing: '0.06em', marginBottom: '0.5rem' }}>
                       SERVICIOS DEL PROFESIONAL (RD$)
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '0.45rem' }}>
                       {DEMO_SERVICES.map((srv) => (
                         <div
                           key={srv.id}
@@ -1277,7 +1286,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                         {selectedDay.fullLabel}
                       </span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '0.32rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: '0.28rem' }}>
                       {DEMO_DAYS.map((day) => {
                         const isSelected = day.id === selectedDayId;
                         return (
@@ -2061,7 +2070,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
               </div>
 
               {/* Interactive Pro Navigation Tabs: Cola, Finanzas, Clientes, Mensajería, Agenda, Tienda */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.32rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.32rem' }}>
                 {(
                   [
                     { id: 'cola', label: `Cola (${activeQueue.length})`, icon: LayoutGrid },

@@ -69,13 +69,13 @@ export async function middleware(request: Request) {
               <html>
                 <head>
                   <meta charset="UTF-8">
-                  <title>${businessName} | MyTurn</title>
+                  <title>${businessName} | Mi Turno</title>
                   <meta property="og:title" content="${businessName}">
                   <meta property="og:description" content="${businessSlogan}">
                   <meta property="og:image" content="${businessLogo}">
                   <meta property="og:url" content="${url.href}">
                   <meta property="og:type" content="website">
-                  <meta property="og:site_name" content="MyTurn">
+                  <meta property="og:site_name" content="Mi Turno">
                   <meta name="twitter:card" content="summary_large_image">
                   <meta name="twitter:title" content="${businessName}">
                   <meta name="twitter:description" content="${businessSlogan}">

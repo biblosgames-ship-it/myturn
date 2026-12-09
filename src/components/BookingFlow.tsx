@@ -49,7 +49,7 @@ export const BookingFlow: React.FC<{
   const [enableCustomForm, setEnableCustomForm] = useState(false);
   const [customFormConfig, setCustomFormConfig] = useState<any[]>([]);
   const [formResponses, setFormResponses] = useState<Record<string, string>>({});
-  const [businessInfo, setBusinessInfo] = useState<{ name: string; address: string }>({ name: 'MyTurn', address: '' });
+  const [businessInfo, setBusinessInfo] = useState<{ name: string; address: string }>({ name: 'Mi Turno', address: '' });
 
   // Compute slot interval dynamically from average service duration.
   // Falls back to 30 min if no services loaded yet.
@@ -360,7 +360,7 @@ export const BookingFlow: React.FC<{
         `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
 
       const title = encodeURIComponent(`Cita: ${selectedService.name} - ${businessInfo.name}`);
-      const details = encodeURIComponent(`Servicio: ${selectedService.name}\nProfesional: ${selectedPro?.name || 'Asignado'}\nCliente: ${clientName || 'Cliente'}\nPrecio: $${selectedService.price}\n\nGestionado a través de MyTurn.`);
+      const details = encodeURIComponent(`Servicio: ${selectedService.name}\nProfesional: ${selectedPro?.name || 'Asignado'}\nCliente: ${clientName || 'Cliente'}\nPrecio: $${selectedService.price}\n\nGestionado a través de Mi Turno.`);
       const location = encodeURIComponent(businessInfo.address || '');
       const dates = `${formatGCal(start)}/${formatGCal(end)}`;
 
@@ -386,7 +386,7 @@ export const BookingFlow: React.FC<{
       const ics = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
-        'PRODID:-//MyTurn//Cita//ES',
+        'PRODID:-//Mi Turno//Cita//ES',
         'CALSCALE:GREGORIAN',
         'METHOD:PUBLISH',
         'BEGIN:VEVENT',

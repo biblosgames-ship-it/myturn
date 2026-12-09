@@ -1057,7 +1057,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
           <div className="animate-fade-in">
             <header style={{ marginBottom: '2.5rem' }}>
               <h1 style={{ fontSize: '2rem', fontWeight: 900, marginBottom: '0.5rem' }}>Impacto Global SaaS</h1>
-              <p style={{ color: 'var(--text-muted)' }}>Bienvenido, aquí está el rendimiento de MyTurn hoy.</p>
+              <p style={{ color: 'var(--text-muted)' }}>Bienvenido, aquí está el rendimiento de Mi Turno hoy.</p>
             </header>
 
                 {/* Stats Grid */}
@@ -1373,7 +1373,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
             <div className="print-only" style={{ display: 'none', marginBottom: '2rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1.5rem' }}>
                 <img src="/logo-minurno-5.png" alt="Logo" style={{ height: '40px' }} />
-                <h1 style={{ fontSize: '1.5rem', fontWeight: 900, color: 'black' }}>Reporte de Cuentas Vinculadas - MyTurn SaaS</h1>
+                <h1 style={{ fontSize: '1.5rem', fontWeight: 900, color: 'black' }}>Reporte de Cuentas Vinculadas - Mi Turno SaaS</h1>
               </div>
               <p style={{ color: '#666', fontSize: '0.875rem' }}>Fecha del reporte: {new Date().toLocaleDateString()}</p>
             </div>
@@ -1700,7 +1700,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
         {activeTab === 'tickets' && (
           <div className="animate-fade-in">
             <header style={{ marginBottom: '2.5rem' }}>
-              <h1 style={{ fontSize: '2rem', fontWeight: 900, marginBottom: '0.5rem' }}>Centro de Soporte MyTurn</h1>
+              <h1 style={{ fontSize: '2rem', fontWeight: 900, marginBottom: '0.5rem' }}>Centro de Soporte Mi Turno</h1>
               <p style={{ color: 'var(--text-muted)' }}>Gestiona los reportes y averías de clientes Professional y Enterprise.</p>
             </header>
 
@@ -1824,7 +1824,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                   <Megaphone size={28} color="var(--primary)" /> Publicidad & Cintillos Patrocinados
                 </h1>
                 <p style={{ color: 'var(--text-muted)' }}>
-                  Monetiza MyTurn gestionando cintillos de anuncios globales y posicionando negocios patrocinados en el directorio.
+                  Monetiza Mi Turno gestionando cintillos de anuncios globales y posicionando negocios patrocinados en el directorio.
                 </p>
               </div>
               <button 
@@ -1855,7 +1855,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                   <Megaphone size={40} style={{ margin: '0 auto 1rem', color: 'var(--text-muted)' }} />
                   <h3 style={{ fontSize: '1.125rem', fontWeight: 700, marginBottom: '0.5rem' }}>No hay anuncios activos</h3>
                   <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: '1.5rem' }}>
-                    Crea un cintillo para promocionar eventos, ofertas de socios locales o funciones de MyTurn.
+                    Crea un cintillo para promocionar eventos, ofertas de socios locales o funciones de Mi Turno.
                   </p>
                   <button className="btn btn-primary" onClick={() => setShowNewAdModal(true)}>
                     <Plus size={16} /> Crear Primer Anuncio
@@ -2025,7 +2025,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
           <div className="animate-fade-in">
             <header style={{ marginBottom: '2.5rem' }}>
               <h1 style={{ fontSize: '2rem', fontWeight: 900 }}>Configuración Global del Sistema</h1>
-              <p style={{ color: 'var(--text-muted)' }}>Ajustes maestros para toda la infraestructura de MyTurn.</p>
+              <p style={{ color: 'var(--text-muted)' }}>Ajustes maestros para toda la infraestructura de Mi Turno.</p>
             </header>
 
             <div className="saas-grid-2">
@@ -2818,7 +2818,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 <input
                   type="text"
                   required
-                  placeholder="Ej: 🔥 20% OFF en Café Central con tu turno MyTurn"
+                  placeholder="Ej: 🔥 20% OFF en Café Central con tu turno Mi Turno"
                   value={newAd.title}
                   onChange={(e) => setNewAd({ ...newAd, title: e.target.value })}
                   style={{ width: '100%', padding: '0.75rem', background: 'var(--background)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', color: 'var(--text)' }}
@@ -3524,7 +3524,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
         );
 
         const cleanPhone = (claimModalTenant.ownerPhone || '').replace(/[^\d+]/g, '');
-        const whatsappMsg = `¡Hola! 👋 Te he preparado una propuesta personalizada para *${claimModalTenant.name}* en MyTurn.
+        const whatsappMsg = `¡Hola! 👋 Te he preparado una propuesta personalizada para *${claimModalTenant.name}* en Mi Turno.
 
 Puedes ver cómo luce la página de tu negocio aquí:
 ${previewUrl}

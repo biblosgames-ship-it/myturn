@@ -1982,11 +1982,11 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                   gap: '1rem'
                 }}>
                   <div>
-                    <h4 style={{ fontSize: '0.95rem', fontWeight: 800, margin: 0 }}>Anuncios Generales de MyTurn en Sala de Espera</h4>
+                    <h4 style={{ fontSize: '0.95rem', fontWeight: 800, margin: 0 }}>Anuncios Generales de Mi Turno en Sala de Espera</h4>
                     <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0.25rem 0 0' }}>
                       {showGlobalAds 
                         ? 'Actualmente tus clientes pueden ver anuncios o promociones globales si no tienes promociones propias activas.'
-                        : 'Marca blanca activada: no se mostrarán anuncios globales de MyTurn en tu sala de espera.'}
+                        : 'Marca blanca activada: no se mostrarán anuncios globales de Mi Turno en tu sala de espera.'}
                     </p>
                   </div>
                   <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
@@ -2153,7 +2153,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                             <label style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>SUBTÍTULO / INSTRUCCIONES (OPCIONAL)</label>
                             <input
                               type="text"
-                              placeholder="Ej: Muestra tu ticket MyTurn al ordenar en caja"
+                              placeholder="Ej: Muestra tu ticket Mi Turno al ordenar en caja"
                               value={promo.subtitle || ''}
                               onChange={(e) => {
                                 const updated = [...customPromotions];

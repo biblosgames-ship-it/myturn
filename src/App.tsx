@@ -463,7 +463,7 @@ function App() {
         <div style={{ animation: 'logoEntrance 1s cubic-bezier(0.2, 0.8, 0.2, 1) forwards' }}>
           <img 
             src="/logo-inicio-v6.png" 
-            alt="My Turn" 
+            alt="Mi Turno" 
             style={{ 
               height: '140px', 
               filter: 'drop-shadow(0 0 20px rgba(245,158,11,0.2))',
@@ -566,8 +566,8 @@ function App() {
     <div className="app-container">
        <header className="no-print">
         <div className="logo" onClick={() => { setTenant(null); handleSetView('client'); setIsMenuOpen(false); }} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <img src="/logo-minurno-5.png" alt="MyTurn Logo" style={{ height: '32px', width: 'auto' }} />
-          <span style={{ letterSpacing: '2px', fontWeight: 900 }}>MYTURN</span>
+          <img src="/logo-minurno-5.png" alt="Mi Turno Logo" style={{ height: '32px', width: 'auto' }} />
+          <span style={{ letterSpacing: '2px', fontWeight: 900 }}>MI TURNO</span>
         </div>
         
         <nav style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -698,7 +698,7 @@ function App() {
           </button>
           
           <div style={{ marginTop: 'auto', textAlign: 'center', padding: '1rem', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-            MY TURN v1.2.5 • SaaS
+            MI TURNO v1.2.5 • SaaS
           </div>
         </div>
       )}
@@ -743,7 +743,7 @@ function App() {
         marginTop: 'auto'
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <p style={{ fontSize: '0.875rem' }}>© 2026 My Turn Inc. • Tecnología Adaptativa</p>
+          <p style={{ fontSize: '0.875rem' }}>© 2026 Mi Turno • Tecnología Adaptativa</p>
           <button 
             onClick={() => handleSetView('superadmin_login')}
             style={{ 

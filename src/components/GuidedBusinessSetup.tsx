@@ -988,7 +988,7 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                   </form>
 
                   <div style={{ textAlign: 'center', marginTop: '1.25rem', fontSize: '0.83rem', color: '#a1a1aa' }}>
-                    ¿Ya tienes una cuenta en MyTurn?{' '}
+                    ¿Ya tienes una cuenta en Mi Turno?{' '}
                     <button
                       type="button"
                       onClick={onSwitchToLogin}

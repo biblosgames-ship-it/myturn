@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { isGlobalAdminEmail } from '../lib/adminConfig';
 import { BarberManagement } from './BarberManagement';
@@ -1067,6 +1068,16 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   const [showCompleteModal, setShowCompleteModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedAptForComplete, setSelectedAptForComplete] = useState<Appointment | null>(null);
+
+  // Lock background page scroll while finish/payment modal is open
+  useEffect(() => {
+    if (!showCompleteModal && !showPaymentModal) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [showCompleteModal, showPaymentModal]);
   const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'tarjeta' | 'transferencia' | 'credito'>('efectivo');
   const [creditPhone, setCreditPhone] = useState('');
   const [creditNotes, setCreditNotes] = useState('');
@@ -1677,7 +1688,7 @@ const getPlanCapabilities = (planName: string) => {
     const html = `
       <html>
         <head>
-          <title>Reporte MyTurn</title>
+          <title>Reporte Mi Turno</title>
           <style>
             @media print { @page { margin: 0; } }
             body { 
@@ -1744,7 +1755,7 @@ const getPlanCapabilities = (planName: string) => {
             </tbody>
           </table>
           <div class="footer">
-            <p>Generado por MyTurn SaaS - Inteligencia para tu negocio</p>
+            <p>Generado por Mi Turno SaaS - Inteligencia para tu negocio</p>
           </div>
           <script>
             window.onload = () => {
@@ -2207,7 +2218,7 @@ const getPlanCapabilities = (planName: string) => {
                   };
                   return (
                     <div className="card" style={{ flex: 1, margin: 0, background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: '#000', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '1rem', gap: '0.5rem' }}>
-                      <h3 style={{ fontSize: '0.9rem', fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>✨ Asistente MyTurn</h3>
+                      <h3 style={{ fontSize: '0.9rem', fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>✨ Asistente Mi Turno</h3>
                       <p style={{ fontSize: '0.75rem', fontWeight: 600, opacity: 0.85, margin: 0 }}>📊 "{getMessage()}"</p>
                       <p style={{ fontSize: '0.72rem', fontWeight: 600, opacity: 0.75, margin: 0, borderTop: '1px solid rgba(0,0,0,0.12)', paddingTop: '0.4rem' }}>💬 "{todaysQuote}"</p>
                     </div>
@@ -2462,7 +2473,7 @@ const getPlanCapabilities = (planName: string) => {
               >
                 <X size={14} color="#000" />
               </button>
-              <h3 style={{ fontSize: '0.9rem', fontWeight: 800, margin: '0 0 0.5rem 0', color: '#000', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>✨ Asistente MyTurn</h3>
+              <h3 style={{ fontSize: '0.9rem', fontWeight: 800, margin: '0 0 0.5rem 0', color: '#000', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>✨ Asistente Mi Turno</h3>
               <p style={{ fontSize: '0.75rem', fontWeight: 600, color: '#000', opacity: 0.9, margin: 0, paddingRight: '1.5rem' }}>"{getMessage()}"</p>
             </div>
           );
@@ -4100,7 +4111,7 @@ const getPlanCapabilities = (planName: string) => {
           return (
             <div className="card" style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: '#000' }}>
               <h3 style={{ fontSize: '1.125rem', fontWeight: 800, marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                ✨ Asistente MyTurn
+                ✨ Asistente Mi Turno
               </h3>
               <p style={{ fontSize: '0.875rem', fontWeight: 600, opacity: 0.9, lineHeight: '1.4' }}>
                 "{getMessage()}"
@@ -4227,11 +4238,14 @@ const getPlanCapabilities = (planName: string) => {
               textDecoration: 'underline'
             }}
           >
-            <LifeBuoy size={14} /> Soporte MyTurn
+            <LifeBuoy size={14} /> Soporte Mi Turno
           </button>
         </div>
       </aside>
+    </div>
 
+    {typeof document !== 'undefined' && createPortal(
+      <>
       {showShareModal && (() => {
         const businessUrl = shareUrl;
         const encodedUrl = encodeURIComponent(businessUrl);
@@ -4302,28 +4316,56 @@ const getPlanCapabilities = (planName: string) => {
       })()}
 
       {showCompleteModal && selectedAptForComplete && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
-          <div className="card animate-scale-in" style={{ width: '100%', maxWidth: '400px', padding: '2rem' }}>
-            <h3 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.5rem', textAlign: 'center' }}>Finalizar Servicio 🏁</h3>
-            <p style={{ textAlign: 'center', color: 'var(--text-muted)', marginBottom: '2rem' }}>
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: '100vw',
+            height: '100dvh',
+            background: 'rgba(0,0,0,0.85)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '0.85rem',
+            overflowY: 'auto',
+            zIndex: 99999
+          }}
+        >
+          <div
+            className="card animate-scale-in"
+            style={{
+              width: '100%',
+              maxWidth: '410px',
+              maxHeight: '92dvh',
+              overflowY: 'auto',
+              padding: isMobile ? '1.25rem' : '1.75rem',
+              margin: 'auto'
+            }}
+          >
+            <h3 style={{ fontSize: isMobile ? '1.25rem' : '1.45rem', fontWeight: 800, marginBottom: '0.3rem', textAlign: 'center' }}>Finalizar Servicio 🏁</h3>
+            <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.88rem', marginBottom: '1rem' }}>
               Registra el pago para <strong>{selectedAptForComplete.clientName}</strong>
             </p>
             
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.6rem' }}>¿QUIÉN LO ATENDIÓ?</label>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>¿QUIÉN LO ATENDIÓ?</label>
               <select 
                 value={selectedAptForComplete.staffId || ''}
                 onChange={(e) => setSelectedAptForComplete({...selectedAptForComplete, staffId: e.target.value})}
-                style={{ width: '100%', padding: '0.75rem', borderRadius: 'var(--radius-md)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontWeight: 700 }}
+                style={{ width: '100%', padding: '0.65rem 0.75rem', borderRadius: 'var(--radius-md)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontWeight: 700 }}
               >
                 <option value="">Reasignar o Confirmar Profesional</option>
                 {staff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>
 
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.6rem' }}>FORMATO DE PAGO</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div style={{ marginBottom: '1rem' }}>
+              <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>FORMATO DE PAGO</label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.55rem' }}>
                 {[
                   { id: 'efectivo', label: '💵 EFECTIVO' },
                   { id: 'tarjeta', label: '💳 TARJETA' },
@@ -4334,14 +4376,14 @@ const getPlanCapabilities = (planName: string) => {
                     key={method.id}
                     onClick={() => setPaymentMethod(method.id as any)}
                     style={{
-                      padding: '1rem 0.5rem',
+                      padding: '0.7rem 0.5rem',
                       borderRadius: 'var(--radius-md)',
                       border: paymentMethod === method.id ? '2px solid var(--primary)' : '1px solid var(--border)',
                       background: paymentMethod === method.id ? 'rgba(245,158,11,0.1)' : 'var(--background)',
                       color: paymentMethod === method.id ? 'var(--primary)' : 'var(--text)',
                       fontWeight: 800,
                       cursor: 'pointer',
-                      fontSize: '0.85rem'
+                      fontSize: '0.82rem'
                     }}
                   >
                     {method.label}
@@ -4537,7 +4579,7 @@ const getPlanCapabilities = (planName: string) => {
             </div>
             
             <h3 style={{ fontSize: '1.5rem', fontWeight: 900, marginBottom: '0.5rem', letterSpacing: '-0.5px' }}>
-              Desbloquea MyTurn Premium
+              Desbloquea Mi Turno Premium
             </h3>
             
             <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', lineHeight: '1.5', fontSize: '0.875rem' }}>
@@ -4669,7 +4711,7 @@ const getPlanCapabilities = (planName: string) => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '1rem', background: 'rgba(59,130,246,0.05)', borderRadius: 'var(--radius-md)', border: '1px solid #3b82f6' }}>
                 <AlertCircle color="#3b82f6" size={20} />
                 <p style={{ fontSize: '0.75rem', color: '#1e40af', margin: 0 }}>
-                  Una vez realizado el pago, envía tu comprobante a <span style={{ fontWeight: 800 }}>pagos@myturn.com</span> con tu nombre de negocio para la reactivación inmediata.
+                  Una vez realizado el pago, envía tu comprobante a <span style={{ fontWeight: 800 }}>miturno.me@gmail.com</span> con tu nombre de negocio para la reactivación inmediata.
                 </p>
               </div>
 
@@ -5082,8 +5124,8 @@ const getPlanCapabilities = (planName: string) => {
       )}
 
       {showReceiptModal && lastProcessedTx && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
-          <div className="card animate-scale-in" style={{ width: '100%', maxWidth: '320px', padding: 0, overflow: 'hidden', background: 'white', color: 'black' }}>
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, width: '100vw', height: '100dvh', background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', overflowY: 'auto', zIndex: 99999 }}>
+          <div className="card animate-scale-in" style={{ width: '100%', maxWidth: '320px', maxHeight: '92dvh', overflowY: 'auto', padding: 0, background: 'white', color: 'black', margin: 'auto' }}>
             {/* Contenido imprimible - Optimizado para Térmica y A4 */}
             <div className="print-only" style={{ padding: '0', background: 'white', color: 'black' }}>
               <div style={{ textAlign: 'center', marginBottom: '1rem' }}>
@@ -5249,7 +5291,9 @@ const getPlanCapabilities = (planName: string) => {
           </div>
         </div>
       )}
-    </div>
+      </>,
+      document.body
+    )}
 
     <BusinessOnboardingTour
       isOpen={showOnboardingTour}

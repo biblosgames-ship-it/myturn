@@ -99,7 +99,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
   };
 
   const openWhatsAppDemoChat = () => {
-    const msg = `¡Hola equipo MyTurn! Soy ${demoForm.ownerName || 'un dueño de negocio'} de "${demoForm.businessName || displayBusinessName}". Quiero ver una demo gratis y activar mi mes de prueba.`;
+    const msg = `¡Hola equipo Mi Turno! Soy ${demoForm.ownerName || 'un dueño de negocio'} de "${demoForm.businessName || displayBusinessName}". Quiero ver una demo gratis y activar mi mes de prueba.`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
   };
 
@@ -263,7 +263,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
           <div className="landing-hero-media">
             <img
               src="/myturn-local-showcase.jpg"
-              alt="MyTurn funcionando en pantalla dentro del local mientras el profesional atiende a su cliente"
+              alt="Mi Turno funcionando en pantalla dentro del local mientras el profesional atiende a su cliente"
               className="landing-hero-img"
             />
             <div aria-hidden="true" className="landing-hero-overlay" />
@@ -768,7 +768,7 @@ export const BusinessLandingPage: React.FC<BusinessLandingPageProps> = ({
               letterSpacing: '0.08em'
             }}
           >
-            ¿Por qué MyTurn?
+            ¿Por qué Mi Turno?
           </span>
           <h2 style={{ fontSize: 'clamp(1.5rem, 3.2vw, 2.35rem)', fontWeight: 900, marginTop: '0.4rem', lineHeight: 1.15 }}>
             Todo tu negocio en una sola pantalla

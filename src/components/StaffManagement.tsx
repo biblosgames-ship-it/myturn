@@ -307,7 +307,7 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
       member.accessRole === 'receptionist'
         ? 'Secretaria / Recepción (gestión de turnos del equipo)'
         : 'Profesional (tu propia cola, agenda y perfil)';
-    const text = `Hola ${member.name}, ya tienes acceso en MyTurn como ${roleDesc}.\n\n1. Entra a ${loginUrl}\n2. Toca "Ya tengo cuenta" e inicia sesión con tu correo: ${member.email || '(tu correo registrado)'}\n3. Se abrirá automáticamente tu panel de trabajo.`;
+    const text = `Hola ${member.name}, ya tienes acceso en Mi Turno como ${roleDesc}.\n\n1. Entra a ${loginUrl}\n2. Toca "Ya tengo cuenta" e inicia sesión con tu correo: ${member.email || '(tu correo registrado)'}\n3. Se abrirá automáticamente tu panel de trabajo.`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(member.id);

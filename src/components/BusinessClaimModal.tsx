@@ -89,7 +89,7 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
 
         if (authErr) {
           if (authErr.message.includes('already registered') || authErr.message.includes('User already registered')) {
-            setSubmitError('Este correo ya está registrado en MyTurn. Cambia a "Iniciar Sesión" para vincular tu negocio.');
+            setSubmitError('Este correo ya está registrado en Mi Turno. Cambia a "Iniciar Sesión" para vincular tu negocio.');
             setAuthMode('login');
             setSubmitting(false);
             return;
@@ -249,7 +249,7 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
               textAlign: 'center'
             }}>
               <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text)', fontWeight: 600 }}>
-                👋 ¡Tu negocio ya está configurado en MyTurn!
+                👋 ¡Tu negocio ya está configurado en Mi Turno!
               </p>
               <p style={{ margin: '0.25rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                 Vincula tu correo electrónico para tomar el control como propietario y gestionar tu agenda y turnos.

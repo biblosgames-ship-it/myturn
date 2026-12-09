@@ -43,7 +43,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ onSuccess }) => {
 
       <h2 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.5rem' }}>Acceso Exclusivo</h2>
       <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '2rem' }}>
-        MyTurn Barber es una plataforma SaaS privada. Por favor ingresa tu código de invitación para configurar tu barbería.
+        Mi Turno es una plataforma SaaS privada. Por favor ingresa tu código de invitación para configurar tu negocio.
       </p>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', textAlign: 'left' }}>
@@ -81,7 +81,7 @@ export const InviteScreen: React.FC<InviteScreenProps> = ({ onSuccess }) => {
       </div>
 
       <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2rem' }}>
-        ¿No tienes un código? Contacta con el equipo de <span style={{ color: 'var(--primary)' }}>MyTurn SuperAdmin</span>.
+        ¿No tienes un código? Contacta con el equipo de <span style={{ color: 'var(--primary)' }}>Mi Turno SuperAdmin</span>.
       </p>
     </div>
   );

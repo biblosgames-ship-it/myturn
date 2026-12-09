@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
+import { getBusinessHoursInfo } from '../lib/scheduleUtils';
 
 // Helper to get local date in YYYY-MM-DD format
 const getLocalDateStr = (d?: Date) => {
@@ -171,6 +172,9 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
   const [showMoreActions, setShowMoreActions] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [isFavorite, setIsFavorite] = useState(false);
+  const [favFeedback, setFavFeedback] = useState<string | null>(null);
   const [isSwitchingBusiness, setIsSwitchingBusiness] = useState(false);
 
   useEffect(() => {
@@ -182,6 +186,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const isSmallScreen = windowWidth < 480;
 
   const business = dbBusiness;
+  const businessHoursInfo = getBusinessHoursInfo(business?.schedule, business?.isOpen, isGlobalPaused);
 
   const fetchApprovedReviews = useCallback(async () => {
     if (!dbBusiness?.id) return;
@@ -256,25 +261,19 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
       const { data: { session } } = await supabase.auth.getSession();
       const deviceId = localStorage.getItem('myturn_client_device_id') || '';
 
-      // 1. Check if linked & Auto-link it if logged in
+      // 1. Check if linked & favorite status
       if (dbBusiness?.id) {
         const query = session?.user?.id
-          ? supabase.from('saved_tenants').select('id').eq('tenant_id', dbBusiness.id).eq('user_id', session.user.id).maybeSingle()
-          : supabase.from('saved_tenants').select('id').eq('tenant_id', dbBusiness.id).eq('client_device_id', deviceId).maybeSingle();
+          ? supabase.from('saved_tenants').select('id, is_favorite').eq('tenant_id', dbBusiness.id).eq('user_id', session.user.id).maybeSingle()
+          : supabase.from('saved_tenants').select('id, is_favorite').eq('tenant_id', dbBusiness.id).eq('client_device_id', deviceId).is('user_id', null).maybeSingle();
         
         const { data: link } = await query;
         if (link) {
           setIsLinked(true);
-        } else if (session?.user) {
-          // Auto-link for logged users visiting via direct link
-          await supabase.from('saved_tenants').upsert({
-            tenant_id: dbBusiness.id,
-            user_id: session.user.id,
-            client_device_id: deviceId
-          }, { onConflict: 'tenant_id,user_id' });
-          setIsLinked(true);
+          setIsFavorite(Boolean((link as any).is_favorite));
         } else {
           setIsLinked(false);
+          setIsFavorite(false);
         }
       }
 
@@ -350,6 +349,86 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
     };
     fetchProfileAndAppointment();
   }, [dbBusiness?.id]);
+
+  const handleToggleFavorite = async () => {
+    if (!dbBusiness?.id) return;
+    const prevFav = isFavorite;
+    const nextFav = !prevFav;
+    setIsFavorite(nextFav);
+    if (nextFav) setIsLinked(true);
+
+    let deviceId = localStorage.getItem('myturn_client_device_id');
+    if (!deviceId) {
+      deviceId = crypto.randomUUID();
+      localStorage.setItem('myturn_client_device_id', deviceId);
+    }
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (session?.user?.id) {
+        const { data: existing, error: selErr } = await supabase
+          .from('saved_tenants')
+          .select('id')
+          .eq('tenant_id', dbBusiness.id)
+          .eq('user_id', session.user.id)
+          .maybeSingle();
+        if (selErr) throw selErr;
+
+        if (existing?.id) {
+          const { error: updErr } = await supabase
+            .from('saved_tenants')
+            .update({ is_favorite: nextFav })
+            .eq('id', existing.id);
+          if (updErr) throw updErr;
+        } else {
+          const { error: insErr } = await supabase
+            .from('saved_tenants')
+            .insert({
+              tenant_id: dbBusiness.id,
+              user_id: session.user.id,
+              client_device_id: null,
+              is_favorite: nextFav
+            });
+          if (insErr) throw insErr;
+        }
+      } else {
+        const { data: existing, error: selErr } = await supabase
+          .from('saved_tenants')
+          .select('id')
+          .eq('tenant_id', dbBusiness.id)
+          .eq('client_device_id', deviceId)
+          .is('user_id', null)
+          .maybeSingle();
+        if (selErr) throw selErr;
+
+        if (existing?.id) {
+          const { error: updErr } = await supabase
+            .from('saved_tenants')
+            .update({ is_favorite: nextFav })
+            .eq('id', existing.id);
+          if (updErr) throw updErr;
+        } else {
+          const { error: insErr } = await supabase
+            .from('saved_tenants')
+            .insert({
+              tenant_id: dbBusiness.id,
+              user_id: null,
+              client_device_id: deviceId,
+              is_favorite: nextFav
+            });
+          if (insErr) throw insErr;
+        }
+      }
+
+      setFavFeedback(nextFav ? '★ Guardado en tus favoritos' : 'Quitado de favoritos');
+      setTimeout(() => setFavFeedback(null), 2200);
+    } catch (err: any) {
+      setIsFavorite(prevFav);
+      console.error('Error toggling favorite inside business:', err);
+      alert('No se pudo actualizar favoritos: ' + (err.message || 'Intenta nuevamente'));
+    }
+  };
 
   const handleUnlink = async () => {
     if (!dbBusiness?.id) return;
@@ -455,7 +534,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           const businessLogo = tenant.logo || tenant.logo_url || '';
           const businessSlogan = tenant.slogan || `Reserva tu turno en ${tenant.name}`;
           
-          document.title = `${tenant.name} | MyTurn`;
+          document.title = `${tenant.name} | Mi Turno`;
           
           // Open Graph (Facebook, WhatsApp, LinkedIn)
           setMeta('og:title', tenant.name);
@@ -463,7 +542,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           setMeta('og:image', businessLogo);
           setMeta('og:url', window.location.href);
           setMeta('og:type', 'website');
-          setMeta('og:site_name', 'MyTurn');
+          setMeta('og:site_name', 'Mi Turno');
 
           // Twitter
           setMeta('twitter:card', 'summary_large_image', false);
@@ -878,6 +957,30 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         </div>
       )}
 
+      {favFeedback && (
+        <div
+          className="animate-fade-in"
+          style={{
+            position: 'fixed',
+            top: 'max(4.5rem, env(safe-area-inset-top, 4.5rem))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 9999,
+            background: '#18181b',
+            color: '#fbbf24',
+            border: '1px solid rgba(245, 158, 11, 0.5)',
+            padding: '0.55rem 1.1rem',
+            borderRadius: '999px',
+            fontSize: '0.82rem',
+            fontWeight: 800,
+            boxShadow: '0 10px 30px rgba(0,0,0,0.6)',
+            whiteSpace: 'nowrap'
+          }}
+        >
+          {favFeedback}
+        </div>
+      )}
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button className="btn btn-outline" style={{ padding: '0.4rem', borderRadius: '50%' }} onClick={() => {
           localStorage.removeItem('myturn_active_business_slug');
@@ -896,11 +999,17 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         }}>
           <button 
             className="btn btn-outline" 
-            style={{ padding: '0.4rem', borderRadius: '50%' }} 
-            onClick={() => setShowLinkModal(true)} 
-            title="Vincularme a este negocio"
+            style={{
+              padding: '0.4rem',
+              borderRadius: '50%',
+              background: isFavorite ? 'rgba(245, 158, 11, 0.16)' : undefined,
+              borderColor: isFavorite ? 'rgba(245, 158, 11, 0.65)' : undefined,
+              color: isFavorite ? '#fbbf24' : undefined
+            }} 
+            onClick={handleToggleFavorite} 
+            title={isFavorite ? 'Quitar de favoritos' : 'Marcar como favorito'}
           >
-            <Plus size={isSmallScreen ? 20 : 18} />
+            <Star size={isSmallScreen ? 20 : 18} fill={isFavorite ? '#fbbf24' : 'none'} />
           </button>
           
           <button 
@@ -1112,9 +1221,49 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             <div style={{ color: 'var(--primary)', fontSize: '0.875rem', fontWeight: 800, marginTop: '0.2rem', textTransform: 'uppercase' }}>
               {business?.professional}
             </div>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, margin: '0.1rem 0 0' }}>
               {business?.title}
             </p>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem', marginTop: '0.55rem' }}>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.3rem',
+                  padding: '0.2rem 0.58rem',
+                  borderRadius: '999px',
+                  fontSize: '0.7rem',
+                  fontWeight: 800,
+                  background: businessHoursInfo.bgColor,
+                  color: businessHoursInfo.textColor,
+                  border: `1px solid ${businessHoursInfo.borderColor}`
+                }}
+              >
+                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: businessHoursInfo.dotColor, boxShadow: `0 0 6px ${businessHoursInfo.dotColor}` }} />
+                {businessHoursInfo.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(true)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.3rem',
+                  padding: '0.2rem 0.6rem',
+                  borderRadius: '999px',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  background: 'rgba(255,255,255,0.06)',
+                  color: 'var(--text)',
+                  border: '1px solid var(--border)',
+                  cursor: 'pointer'
+                }}
+              >
+                <Clock size={11} color="var(--primary)" />
+                <span>{businessHoursInfo.todayLabel}</span>
+                <span style={{ color: 'var(--primary)', fontWeight: 800 }}>• Horarios</span>
+              </button>
+            </div>
             {business?.showReviews && (
               <div 
                 style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.8rem' }}
@@ -1713,23 +1862,28 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           </div>
           <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: 0 }}>{business?.address}</p>
         </a>
-        <div className="card" style={{ padding: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem' }}>
-            <Calendar size={16} color="var(--primary)" />
-            <span style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--text-muted)' }}>Horario</span>
+        <button
+          type="button"
+          onClick={() => setShowScheduleModal(true)}
+          className="card"
+          style={{ padding: '1rem', textAlign: 'left', cursor: 'pointer', width: '100%' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', marginBottom: '0.4rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Calendar size={16} color="var(--primary)" />
+              <span style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--text-muted)' }}>Horario</span>
+            </div>
+            <span style={{ fontSize: '0.62rem', fontWeight: 800, color: businessHoursInfo.textColor }}>
+              {businessHoursInfo.label}
+            </span>
           </div>
-          <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: 0 }}>
-            {(() => {
-              if (!business?.schedule) return "Consulta el Horario";
-              const now = new Date();
-              const dayNameRaw = now.toLocaleDateString('es-ES', { weekday: 'long' });
-              const dayName = dayNameRaw.charAt(0).toUpperCase() + dayNameRaw.slice(1);
-              const sched = business.schedule.find(s => s.day === dayName);
-              if (!sched?.isOpen) return "Cerrado hoy";
-              return sched.hours || "09:00 - 18:00";
-            })()}
+          <p style={{ fontSize: '0.75rem', fontWeight: 700, margin: 0, color: 'var(--text)' }}>
+            {businessHoursInfo.todayHoursOnly}
           </p>
-        </div>
+          <span style={{ fontSize: '0.65rem', color: 'var(--primary)', fontWeight: 700, display: 'inline-block', marginTop: '0.25rem' }}>
+            Ver horario completo →
+          </span>
+        </button>
       </div>
 
       {hasAppointment && (
@@ -1866,6 +2020,125 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           >
             <Link2Off size={16} /> Desvincularme de este negocio
           </button>
+        </div>
+      )}
+
+      {/* Business Working Hours Modal */}
+      {showScheduleModal && business && (
+        <div
+          onClick={() => setShowScheduleModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.82)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 2500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1.25rem'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="card animate-scale-in"
+            style={{
+              width: '100%',
+              maxWidth: '390px',
+              padding: '1.45rem',
+              borderRadius: '22px',
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                <img
+                  src={business.logo}
+                  alt={business.name}
+                  style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid var(--primary)', flexShrink: 0 }}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <h4 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 900, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {business.name}
+                  </h4>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      marginTop: '0.2rem',
+                      padding: '0.12rem 0.5rem',
+                      borderRadius: '999px',
+                      fontSize: '0.66rem',
+                      fontWeight: 800,
+                      background: businessHoursInfo.bgColor,
+                      color: businessHoursInfo.textColor,
+                      border: `1px solid ${businessHoursInfo.borderColor}`
+                    }}
+                  >
+                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: businessHoursInfo.dotColor }} />
+                    {businessHoursInfo.label}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(false)}
+                style={{ background: 'rgba(255,255,255,0.08)', border: 'none', color: 'var(--text)', width: '32px', height: '32px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <Clock size={12} color="var(--primary)" /> Horarios de trabajo
+              </div>
+
+              {businessHoursInfo.hasSchedule ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', marginTop: '0.15rem' }}>
+                  {businessHoursInfo.weekRows.map((row) => (
+                    <div
+                      key={row.day}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '0.5rem 0.72rem',
+                        borderRadius: '10px',
+                        background: row.isToday ? 'rgba(245,158,11,0.12)' : 'rgba(255,255,255,0.03)',
+                        border: row.isToday ? '1px solid rgba(245,158,11,0.4)' : '1px solid rgba(255,255,255,0.06)'
+                      }}
+                    >
+                      <span style={{ fontSize: '0.82rem', fontWeight: row.isToday ? 900 : 600, color: row.isToday ? '#fbbf24' : 'var(--text)' }}>
+                        {row.day} {row.isToday ? '(Hoy)' : ''}
+                      </span>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: row.isOpen ? 'var(--text)' : '#f87171' }}>
+                        {row.hoursFormatted}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ padding: '0.9rem', borderRadius: '12px', background: 'rgba(255,255,255,0.04)', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+                  Este negocio aún no ha configurado sus días de apertura. Estado actual: <strong style={{ color: businessHoursInfo.textColor }}>{businessHoursInfo.label}</strong>.
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => setShowScheduleModal(false)}
+              style={{ width: '100%', padding: '0.7rem', fontWeight: 700 }}
+            >
+              Cerrar
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -531,7 +531,7 @@ export const BusinessQrPosterModal: React.FC<BusinessQrPosterModalProps> = ({ te
             }}>
               <span>💈 Sin filas de espera ni demoras</span>
               <strong style={{ color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                ⚡ Powered by MyTurn
+                ⚡ Powered by Mi Turno
               </strong>
             </div>
           </div>

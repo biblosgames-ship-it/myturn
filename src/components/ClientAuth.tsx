@@ -123,7 +123,7 @@ export const ClientAuth: React.FC<ClientAuthProps> = ({ onSuccess, onClose }) =>
           {mode === 'login' ? 'Bienvenido de nuevo' : mode === 'register' ? 'Crea tu cuenta' : 'Recuperar Cuenta'}
         </h2>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-          {mode === 'login' ? 'Accede a tus citas y negocios favoritos.' : mode === 'register' ? 'Únete a MyTurn para agendar en segundos.' : 'Ingresa tu correo para enviarte un enlace.'}
+          {mode === 'login' ? 'Accede a tus citas y negocios favoritos.' : mode === 'register' ? 'Únete a Mi Turno para agendar en segundos.' : 'Ingresa tu correo para enviarte un enlace.'}
         </p>
       </div>
 

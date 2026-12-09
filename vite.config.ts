@@ -16,8 +16,8 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/assets\//]
       },
       manifest: {
-        name: "MyTurn",
-        short_name: "MyTurn",
+        name: "Mi Turno",
+        short_name: "Mi Turno",
         description: "Reserva y sigue tu turno en tiempo real",
         id: "/",
         start_url: "/",
