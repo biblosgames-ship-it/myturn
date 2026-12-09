@@ -1,5 +1,5 @@
-import { LayoutGrid, Clock, Star, ArrowRight, Search, Plus, QrCode, X, CheckCircle2, Loader2, User, LogOut, Edit3, Phone, Mail, Settings, Scissors, Heart, Sparkles, Footprints, Camera, Share2, Facebook, Car, Briefcase, Book, Home, Dumbbell, Ticket, Megaphone, MapPin, Navigation } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { LayoutGrid, Clock, Star, ArrowRight, Search, QrCode, X, CheckCircle2, Loader2, Phone, Camera, Share2, Facebook, MapPin, Navigation, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { ClientAuth } from './ClientAuth';
 import { Html5QrcodeScanner } from 'html5-qrcode';
@@ -33,7 +33,176 @@ interface SavedBusiness {
   isOpen?: boolean;
   isPaused?: boolean;
   schedule?: any[];
+  createdAt?: string;
 }
+
+interface BusinessCarouselRowProps {
+  title: string;
+  icon: React.ReactNode;
+  count: number;
+  badgeText?: string;
+  onViewAll?: () => void;
+  children: React.ReactNode;
+}
+
+const BusinessCarouselRow: React.FC<BusinessCarouselRowProps> = ({
+  title,
+  icon,
+  count,
+  badgeText,
+  onViewAll,
+  children
+}) => {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(true);
+
+  const updateScrollArrows = () => {
+    const el = trackRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 8);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+  };
+
+  useEffect(() => {
+    updateScrollArrows();
+    const timer = setTimeout(updateScrollArrows, 120);
+    window.addEventListener('resize', updateScrollArrows);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', updateScrollArrows);
+    };
+  }, [count]);
+
+  const scrollByAmount = (direction: -1 | 1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const step = Math.max(280, Math.round(el.clientWidth * 0.78));
+    el.scrollBy({ left: direction * step, behavior: 'smooth' });
+  };
+
+  return (
+    <section style={{ position: 'relative' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '0.75rem',
+          marginBottom: '0.8rem',
+          padding: '0 0.15rem'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+          {icon}
+          <h3
+            style={{
+              fontSize: 'clamp(1.05rem, 1.8vw, 1.32rem)',
+              fontWeight: 900,
+              color: '#ffffff',
+              margin: 0,
+              letterSpacing: '-0.02em',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis'
+            }}
+          >
+            {title}
+          </h3>
+          <span
+            style={{
+              fontSize: '0.68rem',
+              fontWeight: 800,
+              color: '#a1a1aa',
+              background: 'rgba(255,255,255,0.06)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              padding: '0.12rem 0.5rem',
+              borderRadius: '999px',
+              flexShrink: 0
+            }}
+          >
+            {count}
+          </span>
+          {badgeText && (
+            <span
+              className="hide-on-mobile"
+              style={{
+                fontSize: '0.62rem',
+                fontWeight: 900,
+                color: '#fbbf24',
+                background: 'rgba(245,158,11,0.12)',
+                border: '1px solid rgba(245,158,11,0.3)',
+                padding: '0.14rem 0.52rem',
+                borderRadius: '999px',
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+                flexShrink: 0
+              }}
+            >
+              {badgeText}
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+          {onViewAll && (
+            <button
+              type="button"
+              onClick={onViewAll}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#fbbf24',
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.25rem',
+                padding: '0.25rem 0.35rem',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              Ver todos <ArrowRight size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="hub-carousel-wrap">
+        {canScrollLeft && (
+          <button
+            type="button"
+            aria-label={`Anterior en ${title}`}
+            className="hub-carousel-btn hub-carousel-btn-left"
+            onClick={() => scrollByAmount(-1)}
+          >
+            <ChevronLeft size={20} strokeWidth={2.75} />
+          </button>
+        )}
+
+        <div
+          ref={trackRef}
+          className="hub-carousel-track"
+          onScroll={updateScrollArrows}
+        >
+          {children}
+        </div>
+
+        {canScrollRight && (
+          <button
+            type="button"
+            aria-label={`Siguiente en ${title}`}
+            className="hub-carousel-btn hub-carousel-btn-right"
+            onClick={() => scrollByAmount(1)}
+          >
+            <ChevronRight size={20} strokeWidth={2.75} />
+          </button>
+        )}
+      </div>
+    </section>
+  );
+};
 
 interface ClientUserHubProps {
   onSelectBusiness: (id: string | null) => void;
@@ -258,7 +427,8 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
               industry: t.industry,
               isFeatured: Boolean(t.is_featured),
               featuredBadge: t.featured_badge || 'DESTACADO',
-              isFavorite: savedIds.find(s => s.tenant_id === t.id)?.is_favorite || false
+              isFavorite: savedIds.find(s => s.tenant_id === t.id)?.is_favorite || false,
+              createdAt: t.created_at || ''
             };
           }).sort((a, b) => (b.isFavorite ? 1 : 0) - (a.isFavorite ? 1 : 0)));
         }
@@ -407,38 +577,42 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
       const { data, error } = await supabase
         .from('tenants')
         .select('*')
-        .order('is_featured', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
-        .limit(40);
+        .limit(120);
 
       if (error) throw error;
       
       if (data) {
-        setDiscoverBusinesses(data.map(t => {
-          const parsedCoords = parseCoordsFromMapUrl(t.map_url);
-          return {
-            id: t.slug || t.id,
-            realId: t.id,
-            name: t.name,
-            professional: t.professional_name || 'Personal Principal',
-            title: t.professional_title || 'Servicios',
-            logo: t.logo_url || t.logo || '/logo-myturn.png',
-            coverUrl: t.cover_url || undefined,
-            address: t.address || undefined,
-            brandColor: t.color || '#f59e0b',
-            latitude: typeof t.latitude === 'number' ? t.latitude : (parsedCoords?.lat ?? null),
-            longitude: typeof t.longitude === 'number' ? t.longitude : (parsedCoords?.lng ?? null),
-            isOpen: t.is_open ?? true,
-            isPaused: Boolean(t.is_paused),
-            schedule: Array.isArray(t.schedule) ? t.schedule : [],
-            rating: Number(t.rating_value || 5.0),
-            lastVisit: 'Sugerido',
-            category: t.category,
-            industry: t.industry,
-            isFeatured: Boolean(t.is_featured),
-            featuredBadge: t.featured_badge || 'DESTACADO'
-          };
-        }));
+        setDiscoverBusinesses(
+          data
+            .filter(t => t.name && !String(t.name).startsWith('Invitación:'))
+            .map(t => {
+              const parsedCoords = parseCoordsFromMapUrl(t.map_url);
+              return {
+                id: t.slug || t.id,
+                realId: t.id,
+                name: t.name,
+                professional: t.professional_name || 'Personal Principal',
+                title: t.professional_title || 'Servicios',
+                logo: t.logo_url || t.logo || '/logo-myturn.png',
+                coverUrl: t.cover_url || undefined,
+                address: t.address || undefined,
+                brandColor: t.color || '#f59e0b',
+                latitude: typeof t.latitude === 'number' ? t.latitude : (parsedCoords?.lat ?? null),
+                longitude: typeof t.longitude === 'number' ? t.longitude : (parsedCoords?.lng ?? null),
+                isOpen: t.is_open ?? true,
+                isPaused: Boolean(t.is_paused),
+                schedule: Array.isArray(t.schedule) ? t.schedule : [],
+                rating: Number(t.rating_value || 5.0),
+                lastVisit: 'Sugerido',
+                category: t.category,
+                industry: t.industry,
+                isFeatured: Boolean(t.is_featured),
+                featuredBadge: t.featured_badge || 'DESTACADO',
+                createdAt: t.created_at || ''
+              };
+            })
+        );
       }
     } catch (err) {
       console.warn('Error fetching discover businesses:', err);
@@ -493,6 +667,327 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
     });
 
   const featuredBusinesses = allBusinesses.filter(b => b.isFeatured);
+  const favoriteBusinesses = allBusinesses.filter(b => b.isFavorite);
+  const newestBusinesses = [...allBusinesses]
+    .sort((a, b) => {
+      const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return tb - ta;
+    })
+    .slice(0, 16);
+
+  const isFilteringView = selectedCategory !== 'Todas' || Boolean(searchTerm.trim()) || Boolean(userLocation);
+
+  const categoryCarousels = (() => {
+    const matchedIds = new Set<string>();
+    const sections = BUSINESS_NICHE_PRESETS.map((niche) => {
+      const items = allBusinesses.filter((biz) => matchesCategoryFilter(biz, niche.id));
+      items.forEach((b) => {
+        if (b.realId) matchedIds.add(b.realId);
+      });
+      return {
+        id: niche.id,
+        label: niche.label,
+        iconName: niche.icon,
+        items
+      };
+    }).filter((s) => s.items.length > 0);
+
+    const others = allBusinesses.filter((b) => !b.realId || !matchedIds.has(b.realId));
+    if (others.length > 0) {
+      sections.push({
+        id: 'otros',
+        label: 'Más negocios',
+        iconName: 'Briefcase' as const,
+        items: others
+      });
+    }
+    return sections;
+  })();
+
+  const renderBusinessCard = (biz: SavedBusiness, options?: { showNewTag?: boolean; height?: string }) => {
+    const accent = biz.brandColor || '#f59e0b';
+    const hoursInfo = getBusinessHoursInfo(biz.schedule, biz.isOpen, biz.isPaused);
+    return (
+      <div
+        onClick={() => onSelectBusiness(biz.id)}
+        style={{
+          position: 'relative',
+          height: options?.height || '220px',
+          borderRadius: '20px',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          cursor: 'pointer',
+          transition: 'transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.25s ease',
+          border: biz.isFeatured ? '1px solid rgba(245,158,11,0.45)' : '1px solid rgba(255,255,255,0.1)',
+          background: biz.coverUrl
+            ? '#09090b'
+            : `radial-gradient(circle at top right, ${accent}36 0%, #141418 70%)`,
+          boxShadow: '0 14px 30px -18px rgba(0,0,0,0.85)'
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.transform = 'translateY(-4px)';
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.transform = 'translateY(0)';
+        }}
+      >
+        {/* Full-Bleed Business Image */}
+        {biz.coverUrl ? (
+          <img
+            src={biz.coverUrl}
+            alt={biz.name}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        ) : (
+          <img
+            src={biz.logo}
+            alt=""
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: '-10%',
+              width: '120%',
+              height: '120%',
+              objectFit: 'cover',
+              opacity: 0.22,
+              filter: 'blur(14px)'
+            }}
+          />
+        )}
+
+        {/* Lower Dark Gradient Overlay */}
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background:
+              'linear-gradient(180deg, rgba(9,9,11,0.18) 0%, rgba(9,9,11,0.34) 42%, rgba(9,9,11,0.96) 100%)'
+          }}
+        />
+
+        {/* Top Row: Open/Closed Pill + Badge + Rating + Favorite Star */}
+        <div style={{ position: 'relative', zIndex: 5, padding: '0.7rem 0.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', minWidth: 0 }}>
+            <span
+              style={{
+                background: 'rgba(9,9,11,0.78)',
+                backdropFilter: 'blur(8px)',
+                border: `1px solid ${hoursInfo.borderColor}`,
+                color: hoursInfo.textColor,
+                fontSize: '0.58rem',
+                fontWeight: 800,
+                padding: '0.18rem 0.5rem',
+                borderRadius: '999px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.26rem',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: hoursInfo.dotColor, boxShadow: `0 0 6px ${hoursInfo.dotColor}` }} />
+              {hoursInfo.label}
+            </span>
+
+            {options?.showNewTag ? (
+              <span
+                style={{
+                  background: 'rgba(16,185,129,0.2)',
+                  backdropFilter: 'blur(8px)',
+                  border: '1px solid rgba(16,185,129,0.5)',
+                  color: '#34d399',
+                  fontSize: '0.55rem',
+                  fontWeight: 900,
+                  padding: '0.16rem 0.45rem',
+                  borderRadius: '999px',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                NUEVO
+              </span>
+            ) : biz.isFeatured ? (
+              <span
+                style={{
+                  background: 'rgba(9,9,11,0.72)',
+                  backdropFilter: 'blur(8px)',
+                  border: '1px solid rgba(245,158,11,0.45)',
+                  color: '#fbbf24',
+                  fontSize: '0.55rem',
+                  fontWeight: 900,
+                  padding: '0.16rem 0.44rem',
+                  borderRadius: '999px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.18rem',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <Star size={8} fill="#fbbf24" color="#fbbf24" /> {biz.featuredBadge || 'DESTACADO'}
+              </span>
+            ) : null}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexShrink: 0 }}>
+            <span
+              style={{
+                background: 'rgba(9,9,11,0.72)',
+                backdropFilter: 'blur(8px)',
+                border: '1px solid rgba(255,255,255,0.14)',
+                color: '#ffffff',
+                fontSize: '0.64rem',
+                fontWeight: 800,
+                padding: '0.18rem 0.45rem',
+                borderRadius: '999px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.2rem'
+              }}
+            >
+              <Star size={10} fill="#f59e0b" color="#f59e0b" /> {biz.rating.toFixed(1)}
+            </span>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (biz.realId) toggleFavorite(biz.realId, !!biz.isFavorite, biz);
+              }}
+              title={biz.isFavorite ? 'Quitar de favoritos' : 'Marcar como favorito'}
+              style={{
+                width: '28px',
+                height: '28px',
+                borderRadius: '50%',
+                background: biz.isFavorite ? 'rgba(245,158,11,0.22)' : 'rgba(9,9,11,0.72)',
+                backdropFilter: 'blur(8px)',
+                border: biz.isFavorite ? '1px solid rgba(245,158,11,0.65)' : '1px solid rgba(255,255,255,0.16)',
+                color: biz.isFavorite ? '#fbbf24' : '#ffffff',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer'
+              }}
+            >
+              <Star size={13} fill={biz.isFavorite ? '#fbbf24' : 'none'} />
+            </button>
+          </div>
+        </div>
+
+        {/* Bottom Integrated Overlay: Logo + Name + Location + Hours */}
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 5,
+            padding: '0.75rem 0.85rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            <div
+              style={{
+                width: '38px',
+                height: '38px',
+                borderRadius: '50%',
+                overflow: 'hidden',
+                border: `1.5px solid ${accent}`,
+                background: '#09090b',
+                flexShrink: 0,
+                boxShadow: '0 4px 12px rgba(0,0,0,0.55)'
+              }}
+            >
+              <img src={biz.logo} alt={biz.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            </div>
+
+            <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
+              <h4
+                style={{
+                  fontSize: '0.96rem',
+                  fontWeight: 900,
+                  margin: 0,
+                  color: '#ffffff',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  textShadow: '0 2px 10px rgba(0,0,0,0.75)'
+                }}
+              >
+                {biz.name}
+              </h4>
+              <p
+                style={{
+                  fontSize: '0.7rem',
+                  color: '#e4e4e7',
+                  margin: '0.14rem 0 0',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.25rem',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                <MapPin size={10} color="#fbbf24" style={{ flexShrink: 0 }} />
+                {typeof biz.distanceKm === 'number' && (
+                  <span style={{ color: '#34d399', fontWeight: 800, flexShrink: 0 }}>
+                    A {formatDistance(biz.distanceKm)} •
+                  </span>
+                )}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {biz.address || biz.industry || biz.professional}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {/* Working hours strip + Ver horario button */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', paddingTop: '0.35rem', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+            <span
+              style={{
+                fontSize: '0.68rem',
+                color: '#d4d4d8',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.28rem',
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              <Clock size={10} color="#fbbf24" style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{hoursInfo.todayLabel}</span>
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setScheduleModalBusiness(biz);
+              }}
+              style={{
+                background: 'rgba(255,255,255,0.1)',
+                border: '1px solid rgba(255,255,255,0.16)',
+                color: '#fafafa',
+                borderRadius: '999px',
+                padding: '0.15rem 0.55rem',
+                fontSize: '0.62rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
+            >
+              Horario
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const linkBusiness = async (biz: SavedBusiness & { realId?: string }) => {
     try {
@@ -601,7 +1096,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
   }
 
   return (
-    <div className="animate-fade-in" style={{ width: '100%', maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '0.5rem 0.5rem 2rem', overflowX: 'hidden' }}>
+    <div className="animate-fade-in hub-shell">
       
       {showAuth && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(10px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000, padding: '1rem' }}>
@@ -609,54 +1104,48 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
         </div>
       )}
 
-      {/* Marketplace Header (Hero) */}
-      <div style={{ 
-        padding: '1.5rem 1rem', 
-        borderRadius: 'var(--radius-lg)', 
-        background: 'linear-gradient(135deg, rgba(245,158,11,0.15) 0%, rgba(24,24,27,0.4) 100%)',
-        border: '1px solid rgba(245,158,11,0.1)',
-        position: 'relative',
-        overflow: 'hidden'
-      }}>
+      {/* Wide Fresha-Style Marketplace Header (Hero) */}
+      <div className="hub-hero">
         <div style={{ position: 'relative', zIndex: 2 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '0.6rem' }}>
             <div>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 900, margin: 0, lineHeight: 1.2 }}>
-                No pierdas <span style={{ fontSize: '1.4rem', color: 'var(--primary)', verticalAlign: 'middle' }}>tiempo</span> esperando. <br />
-                <span style={{ color: 'var(--primary)' }}>Haz fila desde tu celular.</span>
+              <h2 style={{ fontSize: 'clamp(1.38rem, 3.1vw, 2.5rem)', fontWeight: 900, margin: 0, lineHeight: 1.12, letterSpacing: '-0.03em' }}>
+                No pierdas <span style={{ color: 'var(--primary)' }}>tiempo</span> esperando.{' '}
+                <span style={{ color: 'var(--primary)', display: 'inline-block' }}>Haz fila desde tu celular.</span>
               </h2>
-              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.5rem', maxWidth: '80%' }}>
-                Descubre cientos de negocios cerca de ti y agenda tu proxima cita.
+              <p style={{ fontSize: 'clamp(0.8rem, 1.2vw, 0.96rem)', color: 'var(--text-muted)', marginTop: '0.55rem', maxWidth: '620px', lineHeight: 1.45 }}>
+                Descubre negocios cerca de ti, consulta su fila en vivo y agenda tu próxima cita en segundos.
               </p>
             </div>
             {!user && (
               <button 
                 onClick={() => setShowAuth(true)}
                 className="btn btn-primary" 
-                style={{ padding: '0.5rem 1rem', fontSize: '0.7rem', fontWeight: 900, borderRadius: 'var(--radius-full)' }}
+                style={{ padding: '0.55rem 1.15rem', fontSize: '0.75rem', fontWeight: 900, borderRadius: 'var(--radius-full)', flexShrink: 0 }}
               >
                 ENTRAR
               </button>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.5rem' }}>
+          <div className="hub-hero-search-row">
             <div style={{ position: 'relative', flex: 1 }}>
               <Search style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} size={20} />
               <input 
                 type="text" 
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Busca por nombre, sector o ciudad..." 
-                style={{ width: '100%', padding: '1.25rem 1rem 1.25rem 3rem', borderRadius: 'var(--radius-lg)', background: 'var(--surface)', border: 'none', color: 'var(--text)', boxShadow: 'var(--shadow-flat)', fontSize: '0.9rem' }}
+                placeholder="Busca por nombre, servicio, sector o ciudad..." 
+                style={{ width: '100%', padding: '1.1rem 1rem 1.1rem 3rem', borderRadius: '16px', background: 'rgba(15,15,19,0.92)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--text)', boxShadow: '0 10px 25px -10px rgba(0,0,0,0.6)', fontSize: '0.92rem' }}
               />
             </div>
             <button 
               onClick={startScan}
+              title="Escanear código QR del negocio"
               className="btn btn-outline" 
-              style={{ width: '60px', height: '60px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 'var(--radius-lg)', background: 'var(--surface)', border: 'none', boxShadow: 'var(--shadow-flat)' }}
+              style={{ width: '56px', height: '56px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '16px', background: 'rgba(15,15,19,0.92)', border: '1px solid rgba(255,255,255,0.12)', flexShrink: 0 }}
             >
-              <QrCode size={24} />
+              <QrCode size={22} />
             </button>
           </div>
 
@@ -733,19 +1222,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
       </div>
 
       {/* Always-Visible Centered Category Icons (6 Landing Business Groups + Todas) */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'flex-start',
-          flexWrap: 'wrap',
-          gap: '0.65rem 0.55rem',
-          padding: '0.35rem 0.25rem 0.25rem',
-          width: '100%',
-          maxWidth: '560px',
-          margin: '0 auto'
-        }}
-      >
+      <div className="hub-categories-bar">
         <button
           type="button"
           onClick={() => setSelectedCategory('Todas')}
@@ -853,607 +1330,179 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
         })}
       </div>
 
-      {/* Featured / Sponsored Businesses Section */}
-      {featuredBusinesses.length > 0 && !searchTerm && (
-        <section style={{ marginBottom: '0.5rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', padding: '0 0.5rem' }}>
-            <h3 style={{ fontSize: '0.95rem', fontWeight: 900, color: 'white', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Star size={16} fill="#f59e0b" color="#f59e0b" /> Destacados
-            </h3>
-            <span style={{ fontSize: '0.65rem', color: '#f59e0b', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              DESTACADO
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', gap: '0.85rem', overflowX: 'auto', paddingBottom: '0.5rem', scrollbarWidth: 'none' }}>
-            {featuredBusinesses.map(biz => {
-              const accent = biz.brandColor || '#f59e0b';
-              const hoursInfo = getBusinessHoursInfo(biz.schedule, biz.isOpen, biz.isPaused);
-              return (
-                <div
-                  key={'featured-' + biz.realId}
-                  onClick={() => onSelectBusiness(biz.id)}
-                  style={{
-                    minWidth: '256px',
-                    maxWidth: '278px',
-                    height: '198px',
-                    borderRadius: '20px',
-                    overflow: 'hidden',
-                    position: 'relative',
-                    flexShrink: 0,
-                    cursor: 'pointer',
-                    border: '1px solid rgba(245,158,11,0.42)',
-                    background: biz.coverUrl
-                      ? '#09090b'
-                      : `radial-gradient(circle at top right, ${accent}38 0%, #16161b 70%)`,
-                    boxShadow: '0 14px 32px -16px rgba(0,0,0,0.85)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    transition: 'transform 0.2s ease'
-                  }}
-                >
-                  {/* Full-bleed Business Cover Image (or subtle blurred logo backdrop if no cover yet) */}
-                  {biz.coverUrl ? (
-                    <img
-                      src={biz.coverUrl}
-                      alt={biz.name}
-                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
-                    />
-                  ) : (
-                    <img
-                      src={biz.logo}
-                      alt=""
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        inset: '-10%',
-                        width: '120%',
-                        height: '120%',
-                        objectFit: 'cover',
-                        opacity: 0.22,
-                        filter: 'blur(14px)'
-                      }}
-                    />
-                  )}
-
-                  {/* Lower Dark Vignette for Crisp Readability */}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      background:
-                        'linear-gradient(180deg, rgba(9,9,11,0.18) 0%, rgba(9,9,11,0.34) 40%, rgba(9,9,11,0.96) 100%)'
-                    }}
-                  />
-
-                  {/* Top Row: Featured + Open/Closed Status + Rating */}
-                  <div style={{ position: 'relative', zIndex: 2, padding: '0.68rem 0.72rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
-                      <span
-                        style={{
-                          background: 'rgba(9,9,11,0.72)',
-                          backdropFilter: 'blur(8px)',
-                          border: '1px solid rgba(245,158,11,0.45)',
-                          color: '#fbbf24',
-                          fontSize: '0.56rem',
-                          fontWeight: 900,
-                          padding: '0.18rem 0.48rem',
-                          borderRadius: '999px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.2rem',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        <Star size={9} fill="#fbbf24" color="#fbbf24" /> {biz.featuredBadge || 'DESTACADO'}
-                      </span>
-
-                      <span
-                        style={{
-                          background: 'rgba(9,9,11,0.76)',
-                          backdropFilter: 'blur(8px)',
-                          border: `1px solid ${hoursInfo.borderColor}`,
-                          color: hoursInfo.textColor,
-                          fontSize: '0.58rem',
-                          fontWeight: 800,
-                          padding: '0.18rem 0.48rem',
-                          borderRadius: '999px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.26rem',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: hoursInfo.dotColor, boxShadow: `0 0 6px ${hoursInfo.dotColor}` }} />
-                        {hoursInfo.label}
-                      </span>
-                    </div>
-
-                    <span
-                      style={{
-                        background: 'rgba(9,9,11,0.72)',
-                        backdropFilter: 'blur(8px)',
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        color: '#ffffff',
-                        fontSize: '0.64rem',
-                        fontWeight: 800,
-                        padding: '0.18rem 0.48rem',
-                        borderRadius: '999px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.2rem',
-                        flexShrink: 0
-                      }}
-                    >
-                      <Star size={10} fill="#f59e0b" color="#f59e0b" /> {biz.rating.toFixed(1)}
-                    </span>
-                  </div>
-
-                  {/* Bottom Integrated Overlay: Small Logo + Name + Location + Hours */}
-                  <div
-                    style={{
-                      position: 'relative',
-                      zIndex: 2,
-                      padding: '0.72rem 0.82rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.42rem'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                      <div
-                        style={{
-                          width: '36px',
-                          height: '36px',
-                          borderRadius: '50%',
-                          overflow: 'hidden',
-                          border: `1.5px solid ${accent}`,
-                          background: '#09090b',
-                          flexShrink: 0,
-                          boxShadow: '0 4px 12px rgba(0,0,0,0.55)'
-                        }}
-                      >
-                        <img src={biz.logo} alt={biz.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      </div>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <h4
-                          style={{
-                            fontSize: '0.93rem',
-                            fontWeight: 900,
-                            margin: 0,
-                            color: '#ffffff',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            textShadow: '0 2px 10px rgba(0,0,0,0.75)'
-                          }}
-                        >
-                          {biz.name}
-                        </h4>
-                        <p
-                          style={{
-                            fontSize: '0.68rem',
-                            color: '#e4e4e7',
-                            margin: '0.12rem 0 0',
-                            fontWeight: 600,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.24rem',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                          }}
-                        >
-                          <MapPin size={10} color="#fbbf24" style={{ flexShrink: 0 }} />
-                          {typeof biz.distanceKm === 'number' && (
-                            <span style={{ color: '#34d399', fontWeight: 800, flexShrink: 0 }}>
-                              A {formatDistance(biz.distanceKm)} •
-                            </span>
-                          )}
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {biz.address || biz.industry || biz.professional}
-                          </span>
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Working hours strip + Ver horario button */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', paddingTop: '0.32rem', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-                      <span
-                        style={{
-                          fontSize: '0.66rem',
-                          color: '#d4d4d8',
-                          fontWeight: 700,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.28rem',
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        <Clock size={10} color="#fbbf24" style={{ flexShrink: 0 }} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{hoursInfo.todayLabel}</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setScheduleModalBusiness(biz);
-                        }}
-                        style={{
-                          background: 'rgba(255,255,255,0.1)',
-                          border: '1px solid rgba(255,255,255,0.16)',
-                          color: '#fafafa',
-                          borderRadius: '999px',
-                          padding: '0.14rem 0.5rem',
-                          fontSize: '0.6rem',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          flexShrink: 0
-                        }}
-                      >
-                        Horario
-                      </button>
-                    </div>
-                  </div>
+      {/* ====================================================================
+          DISCOVERY VIEW (Fresha-Style Horizontal Carousels) vs FILTERED GRID
+         ==================================================================== */}
+      {!isFilteringView ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
+          {/* 1. User Favorites Strip */}
+          {favoriteBusinesses.length > 0 && (
+            <BusinessCarouselRow
+              title="Tus Favoritos"
+              icon={<Star size={18} fill="#fbbf24" color="#fbbf24" />}
+              count={favoriteBusinesses.length}
+            >
+              {favoriteBusinesses.map((biz) => (
+                <div key={"fav-" + biz.realId} className="hub-carousel-item">
+                  {renderBusinessCard(biz)}
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+              ))}
+            </BusinessCarouselRow>
+          )}
 
-      {/* Main Business Feed */}
-      <section>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', padding: '0 0.5rem' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 900, color: 'white' }}>
-            {searchTerm ? 'Resultados de búsqueda' : 'Directorio de Negocios'}
-          </h3>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedCategory('Todas');
-              setSearchTerm('');
-            }}
-            style={{ background: 'none', border: 'none', fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 800, cursor: 'pointer' }}
-          >
-            Ver todos
-          </button>
+          {/* 2. Newest Businesses Horizontal Strip */}
+          {newestBusinesses.length > 0 && (
+            <BusinessCarouselRow
+              title="Nuevos en Mi Turno"
+              icon={<Sparkles size={18} color="#34d399" />}
+              count={newestBusinesses.length}
+              badgeText="Recién llegados"
+            >
+              {newestBusinesses.map((biz) => (
+                <div key={"new-" + biz.realId} className="hub-carousel-item">
+                  {renderBusinessCard(biz, { showNewTag: true })}
+                </div>
+              ))}
+            </BusinessCarouselRow>
+          )}
+
+          {/* 3. Featured / Sponsored Strip */}
+          {featuredBusinesses.length > 0 && (
+            <BusinessCarouselRow
+              title="Destacados"
+              icon={<Star size={18} fill="#f59e0b" color="#f59e0b" />}
+              count={featuredBusinesses.length}
+              badgeText="Recomendados"
+            >
+              {featuredBusinesses.map((biz) => (
+                <div key={"featured-" + biz.realId} className="hub-carousel-item">
+                  {renderBusinessCard(biz)}
+                </div>
+              ))}
+            </BusinessCarouselRow>
+          )}
+
+          {/* 4. Category Horizontal Carousels */}
+          {categoryCarousels.map((cat) => (
+            <BusinessCarouselRow
+              key={"cat-row-" + cat.id}
+              title={cat.label}
+              icon={<NicheIcon name={cat.iconName} size={18} color="#fbbf24" />}
+              count={cat.items.length}
+              onViewAll={cat.id !== "otros" ? () => setSelectedCategory(cat.id) : undefined}
+            >
+              {cat.items.map((biz) => (
+                <div key={`cat-${cat.id}-${biz.realId}`} className="hub-carousel-item">
+                  {renderBusinessCard(biz)}
+                </div>
+              ))}
+            </BusinessCarouselRow>
+          ))}
+
+          {allBusinesses.length === 0 && (
+            <div style={{ padding: "3rem 1rem", textAlign: "center", color: "var(--text-muted)" }}>
+              <Search size={40} style={{ opacity: 0.2, marginBottom: "1rem" }} />
+              <p style={{ fontWeight: 700 }}>Aún no hay negocios publicados</p>
+            </div>
+          )}
         </div>
+      ) : (
+        /* Filtered Grid View (Category selected, Search active, or GPS Nearby active) */
+        <section>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1.1rem", padding: "0 0.15rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+              <h3 style={{ fontSize: "clamp(1.08rem, 1.8vw, 1.35rem)", fontWeight: 900, color: "white", margin: 0 }}>
+                {searchTerm
+                  ? `Resultados para "${searchTerm}"`
+                  : selectedCategory !== "Todas"
+                  ? BUSINESS_NICHE_PRESETS.find((n) => n.id === selectedCategory)?.label || "Categoría"
+                  : "Negocios cerca de ti"}
+              </h3>
+              <span
+                style={{
+                  fontSize: "0.7rem",
+                  fontWeight: 800,
+                  color: "#a1a1aa",
+                  background: "rgba(255,255,255,0.06)",
+                  border: "1px solid rgba(255,255,255,0.1)",
+                  padding: "0.14rem 0.55rem",
+                  borderRadius: "999px"
+                }}
+              >
+                {allBusinesses.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategory("Todas");
+                setSearchTerm("");
+                setUserLocation(null);
+              }}
+              style={{
+                background: "rgba(245,158,11,0.12)",
+                border: "1px solid rgba(245,158,11,0.35)",
+                borderRadius: "999px",
+                padding: "0.35rem 0.85rem",
+                fontSize: "0.76rem",
+                color: "#fbbf24",
+                fontWeight: 800,
+                cursor: "pointer"
+              }}
+            >
+              Ver todas las categorías
+            </button>
+          </div>
 
-        <div 
-          className="marketplace-grid"
-          style={{ 
-            display: 'grid', 
-            gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', 
-            gap: '0.85rem', 
-            width: '100%',
-            overflow: 'visible'
-          }}
-        >
           {allBusinesses.length === 0 ? (
-            <div style={{ gridColumn: '1 / -1', padding: '3rem 1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-              <Search size={40} style={{ opacity: 0.2, marginBottom: '1rem' }} />
+            <div style={{ padding: "3rem 1rem", textAlign: "center", color: "var(--text-muted)" }}>
+              <Search size={40} style={{ opacity: 0.2, marginBottom: "1rem" }} />
               <p style={{ fontWeight: 700 }}>
                 {userLocation && maxRadiusKm !== null
                   ? `No hay negocios con GPS registrado a menos de ${maxRadiusKm} km`
-                  : 'No encontramos lo que buscas'}
+                  : "No encontramos lo que buscas"}
               </p>
-              <p style={{ fontSize: '0.8rem', marginBottom: '1rem' }}>
+              <p style={{ fontSize: "0.8rem", marginBottom: "1rem" }}>
                 {userLocation && maxRadiusKm !== null
-                  ? 'Amplía el radio o mira todos los negocios disponibles'
-                  : 'Prueba con otra palabra o categoría'}
+                  ? "Amplía el radio o mira todos los negocios disponibles"
+                  : "Prueba con otra palabra o categoría"}
               </p>
               {userLocation && maxRadiusKm !== null && (
                 <button
                   type="button"
                   onClick={() => setMaxRadiusKm(null)}
                   className="btn btn-primary"
-                  style={{ padding: '0.55rem 1.1rem', fontSize: '0.78rem', fontWeight: 800 }}
+                  style={{ padding: "0.55rem 1.1rem", fontSize: "0.78rem", fontWeight: 800 }}
                 >
                   Ver todos los negocios
                 </button>
               )}
             </div>
           ) : (
-            allBusinesses.map(biz => {
-              const accent = biz.brandColor || '#f59e0b';
-              const hoursInfo = getBusinessHoursInfo(biz.schedule, biz.isOpen, biz.isPaused);
-              return (
-                <div 
-                  key={biz.realId}
-                  onClick={() => onSelectBusiness(biz.id)}
-                  style={{ 
-                    position: 'relative', 
-                    height: '212px',
-                    borderRadius: '20px',
-                    overflow: 'hidden',
-                    display: 'flex', 
-                    flexDirection: 'column', 
-                    justifyContent: 'space-between',
-                    cursor: 'pointer', 
-                    transition: 'transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.25s ease', 
-                    border: biz.isFeatured ? '1px solid rgba(245,158,11,0.45)' : '1px solid rgba(255,255,255,0.1)', 
-                    background: biz.coverUrl
-                      ? '#09090b'
-                      : `radial-gradient(circle at top right, ${accent}34 0%, #141418 70%)`, 
-                    boxShadow: '0 14px 30px -18px rgba(0,0,0,0.85)'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.transform = 'translateY(-4px)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.transform = 'translateY(0)';
-                  }}
-                >
-                  {/* Full-Bleed Business Image */}
-                  {biz.coverUrl ? (
-                    <img
-                      src={biz.coverUrl}
-                      alt={biz.name}
-                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
-                    />
-                  ) : (
-                    <img
-                      src={biz.logo}
-                      alt=""
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        inset: '-10%',
-                        width: '120%',
-                        height: '120%',
-                        objectFit: 'cover',
-                        opacity: 0.2,
-                        filter: 'blur(14px)'
-                      }}
-                    />
-                  )}
-
-                  {/* Lower Dark Gradient Overlay */}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      background:
-                        'linear-gradient(180deg, rgba(9,9,11,0.18) 0%, rgba(9,9,11,0.34) 40%, rgba(9,9,11,0.96) 100%)'
-                    }}
-                  />
-
-                  {/* Top Row: Open/Closed Pill + Rating + Favorite */}
-                  <div style={{ position: 'relative', zIndex: 5, padding: '0.68rem 0.72rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.35rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', minWidth: 0 }}>
-                      <span
-                        style={{
-                          background: 'rgba(9,9,11,0.76)',
-                          backdropFilter: 'blur(8px)',
-                          border: `1px solid ${hoursInfo.borderColor}`,
-                          color: hoursInfo.textColor,
-                          fontSize: '0.58rem',
-                          fontWeight: 800,
-                          padding: '0.18rem 0.5rem',
-                          borderRadius: '999px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.26rem',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: hoursInfo.dotColor, boxShadow: `0 0 6px ${hoursInfo.dotColor}` }} />
-                        {hoursInfo.label}
-                      </span>
-
-                      {biz.isFeatured && (
-                        <span
-                          style={{
-                            background: 'rgba(9,9,11,0.72)',
-                            backdropFilter: 'blur(8px)',
-                            border: '1px solid rgba(245,158,11,0.45)',
-                            color: '#fbbf24',
-                            fontSize: '0.55rem',
-                            fontWeight: 900,
-                            padding: '0.18rem 0.45rem',
-                            borderRadius: '999px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.2rem',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          <Star size={8} fill="#fbbf24" color="#fbbf24" /> {biz.featuredBadge || 'DESTACADO'}
-                        </span>
-                      )}
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem', flexShrink: 0 }}>
-                      <span
-                        style={{
-                          background: 'rgba(9,9,11,0.72)',
-                          backdropFilter: 'blur(8px)',
-                          border: '1px solid rgba(255,255,255,0.12)',
-                          color: '#ffffff',
-                          fontSize: '0.64rem',
-                          fontWeight: 800,
-                          padding: '0.18rem 0.45rem',
-                          borderRadius: '999px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.2rem'
-                        }}
-                      >
-                        <Star size={10} fill="#f59e0b" color="#f59e0b" /> {biz.rating.toFixed(1)}
-                      </span>
-
-                      <button 
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (biz.realId) toggleFavorite(biz.realId, !!biz.isFavorite, biz);
-                        }}
-                        title={biz.isFavorite ? 'Quitar de favoritos' : 'Marcar como favorito'}
-                        style={{ 
-                          width: '28px',
-                          height: '28px',
-                          borderRadius: '50%',
-                          background: biz.isFavorite ? 'rgba(245,158,11,0.2)' : 'rgba(9,9,11,0.72)',
-                          backdropFilter: 'blur(8px)',
-                          border: biz.isFavorite ? '1px solid rgba(245,158,11,0.65)' : '1px solid rgba(255,255,255,0.16)',
-                          color: biz.isFavorite ? '#fbbf24' : '#ffffff',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <Star size={13} fill={biz.isFavorite ? '#fbbf24' : 'none'} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Bottom Integrated Overlay: Small Logo + Name + Location + Hours */}
-                  <div
-                    style={{
-                      position: 'relative',
-                      zIndex: 5,
-                      padding: '0.72rem 0.82rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.42rem'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.62rem' }}>
-                      <div style={{ position: 'relative', flexShrink: 0 }}>
-                        <div
-                          style={{
-                            width: '38px',
-                            height: '38px',
-                            borderRadius: '50%',
-                            overflow: 'hidden',
-                            border: `1.5px solid ${accent}`,
-                            background: '#09090b',
-                            boxShadow: '0 4px 12px rgba(0,0,0,0.55)'
-                          }}
-                        >
-                          <img src={biz.logo} alt={biz.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        </div>
-                      </div>
-
-                      <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
-                        <h4
-                          style={{
-                            fontSize: '0.95rem',
-                            fontWeight: 900,
-                            margin: 0,
-                            color: '#ffffff',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            textShadow: '0 2px 10px rgba(0,0,0,0.75)'
-                          }}
-                        >
-                          {biz.name}
-                        </h4>
-                        <p
-                          style={{
-                            fontSize: '0.69rem',
-                            color: '#e4e4e7',
-                            margin: '0.14rem 0 0',
-                            fontWeight: 600,
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.25rem',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                          }}
-                        >
-                          <MapPin size={10} color="#fbbf24" style={{ flexShrink: 0 }} />
-                          {typeof biz.distanceKm === 'number' && (
-                            <span style={{ color: '#34d399', fontWeight: 800, flexShrink: 0 }}>
-                              A {formatDistance(biz.distanceKm)} •
-                            </span>
-                          )}
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {biz.address || biz.professional}
-                          </span>
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Working hours strip + Ver horario button */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', paddingTop: '0.34rem', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-                      <span
-                        style={{
-                          fontSize: '0.67rem',
-                          color: '#d4d4d8',
-                          fontWeight: 700,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.28rem',
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        <Clock size={10} color="#fbbf24" style={{ flexShrink: 0 }} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{hoursInfo.todayLabel}</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setScheduleModalBusiness(biz);
-                        }}
-                        style={{
-                          background: 'rgba(255,255,255,0.1)',
-                          border: '1px solid rgba(255,255,255,0.16)',
-                          color: '#fafafa',
-                          borderRadius: '999px',
-                          padding: '0.14rem 0.52rem',
-                          fontSize: '0.6rem',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          flexShrink: 0
-                        }}
-                      >
-                        Horario
-                      </button>
-                    </div>
-                  </div>
+            <div className="hub-grid">
+              {allBusinesses.map((biz) => (
+                <div key={"grid-" + biz.realId}>
+                  {renderBusinessCard(biz)}
                 </div>
-              );
-            })
+              ))}
+            </div>
           )}
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* Visual Showcase Banner (Links to Business Landing Page) */}
+      {/* Unified Visual Recommendation Banner (Share + Link to Business Landing Page) */}
       <section
-        onClick={onOpenBusinessLanding}
         style={{
           position: 'relative',
           borderRadius: '24px',
           overflow: 'hidden',
-          minHeight: '210px',
+          minHeight: '215px',
           border: '1px solid rgba(245, 158, 11, 0.35)',
           boxShadow: '0 18px 45px -20px rgba(0, 0, 0, 0.85), 0 0 28px -15px rgba(245, 158, 11, 0.2)',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'flex-end',
-          cursor: onOpenBusinessLanding ? 'pointer' : 'default',
           transition: 'transform 0.2s ease'
-        }}
-        onMouseOver={(e) => {
-          if (onOpenBusinessLanding) e.currentTarget.style.transform = 'translateY(-2px)';
-        }}
-        onMouseOut={(e) => {
-          e.currentTarget.style.transform = 'translateY(0)';
         }}
       >
         <img
@@ -1465,7 +1514,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
             width: '100%',
             height: '100%',
             objectFit: 'cover',
-            objectPosition: 'center'
+            objectPosition: '56% center'
           }}
         />
         <div
@@ -1474,7 +1523,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
             position: 'absolute',
             inset: 0,
             background:
-              'linear-gradient(180deg, rgba(9,9,11,0.12) 0%, rgba(9,9,11,0.38) 45%, rgba(9,9,11,0.94) 100%)'
+              'linear-gradient(180deg, rgba(9,9,11,0.14) 0%, rgba(9,9,11,0.42) 45%, rgba(9,9,11,0.95) 100%)'
           }}
         />
         <div
@@ -1483,81 +1532,74 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
             zIndex: 2,
             padding: '1.25rem 1.35rem',
             display: 'flex',
-            alignItems: 'flex-end',
-            justifyContent: 'space-between',
-            gap: '0.9rem',
-            flexWrap: 'wrap'
+            flexDirection: 'column',
+            gap: '0.85rem'
           }}
         >
-          <div style={{ flex: '1 1 220px' }}>
-            <h4
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.9rem' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <h4
+                style={{
+                  fontSize: '1.05rem',
+                  fontWeight: 900,
+                  margin: '0 0 0.25rem 0',
+                  color: '#ffffff',
+                  lineHeight: 1.22,
+                  textShadow: '0 2px 12px rgba(0,0,0,0.65)'
+                }}
+              >
+                Recomienda <span style={{ color: '#fbbf24' }}>Mi Turno</span> a esos negocios donde tienes que esperar...
+              </h4>
+              <p style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.82)', margin: 0, fontWeight: 600, lineHeight: 1.4 }}>
+                y olvídate de hacer fila.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleShare}
+              title="Compartir Mi Turno"
               style={{
-                fontSize: '1.08rem',
-                fontWeight: 900,
-                margin: '0 0 0.3rem 0',
-                color: '#ffffff',
-                lineHeight: 1.2,
-                textShadow: '0 2px 12px rgba(0,0,0,0.65)'
-              }}
-            >
-              Tus manos en tu cliente.{' '}
-              <span style={{ color: '#fbbf24' }}>Tu agenda en piloto automático.</span>
-            </h4>
-            <p style={{ fontSize: '0.76rem', color: '#e4e4e7', margin: 0, lineHeight: 1.45 }}>
-              Úsalo desde tu celular, tablet o pantalla en tu local — sin cuadernos ni interrupciones.
-            </p>
-          </div>
-          {onOpenBusinessLanding && (
-            <span
-              style={{
-                background: '#f59e0b',
-                color: '#09090b',
-                padding: '0.58rem 0.95rem',
+                background: 'var(--primary)',
+                padding: '0.72rem',
                 borderRadius: '12px',
-                fontWeight: 900,
-                fontSize: '0.76rem',
+                border: 'none',
+                color: '#09090b',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.35rem',
-                whiteSpace: 'nowrap',
-                flexShrink: 0
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0,
+                boxShadow: '0 6px 18px rgba(245, 158, 11, 0.35)'
               }}
             >
-              Conocer más <ArrowRight size={14} />
-            </span>
-          )}
-        </div>
-      </section>
+              <Share2 size={20} strokeWidth={2.75} />
+            </button>
+          </div>
 
-      {/* Promo banner */}
-      <section 
-        className="card" 
-        onClick={handleShare}
-        style={{ 
-          padding: '1.5rem', 
-          background: '#0a0a0a', 
-          display: 'flex', 
-          justifyContent: 'space-between', 
-          alignItems: 'center', 
-          border: '1px solid #1a1a1a', 
-          boxShadow: 'var(--shadow-flat)', 
-          borderRadius: '24px',
-          cursor: 'pointer',
-          transition: 'transform 0.2s'
-        }}
-        onMouseOver={(e) => e.currentTarget.style.transform = 'scale(1.01)'}
-        onMouseOut={(e) => e.currentTarget.style.transform = 'scale(1)'}
-      >
-        <div style={{ color: '#fff' }}>
-          <h4 style={{ fontSize: '1rem', fontWeight: 900, marginBottom: '0.25rem', lineHeight: 1.2, color: '#fff' }}>
-            Recomienda <span style={{ color: 'var(--primary)', fontSize: '1.15rem', verticalAlign: 'middle' }}>Mi Turno</span> a esos negocios donde tienes que esperar...
-          </h4>
-          <p style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.7)', fontWeight: 600 }}>
-            y olvídate de hacer fila.
-          </p>
-        </div>
-        <div style={{ background: 'var(--primary)', padding: '0.75rem', borderRadius: '12px', color: 'black', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Share2 size={20} strokeWidth={3} />
+          {onOpenBusinessLanding && (
+            <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+              <button
+                type="button"
+                onClick={onOpenBusinessLanding}
+                style={{
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  backdropFilter: 'blur(8px)',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  color: '#fbbf24',
+                  padding: '0.45rem 0.9rem',
+                  borderRadius: '999px',
+                  fontWeight: 800,
+                  fontSize: '0.76rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  cursor: 'pointer'
+                }}
+              >
+                Conocer más <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
         </div>
       </section>
 

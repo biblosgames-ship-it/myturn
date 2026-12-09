@@ -812,7 +812,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
   if (!business) {
     return (
-      <div className="animate-fade-in" style={{ width: '100%', maxWidth: '600px', margin: '0 auto', paddingBottom: '2rem' }}>
+      <div className="animate-fade-in" style={{ width: '100%', paddingBottom: '2rem' }}>
         <ClientUserHub onSelectBusiness={setSelectedBusinessSlug} onOpenBusinessLanding={onOpenBusinessLanding} />
       </div>
     );
