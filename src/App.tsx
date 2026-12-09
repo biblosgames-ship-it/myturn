@@ -5,13 +5,40 @@ import { BarberAuth } from './components/BarberAuth';
 import { supabase } from './lib/supabase';
 import { isGlobalAdminEmail } from './lib/adminConfig';
 
+// Code-splitting helper that auto-recovers once if a stale PWA cache requests an outdated chunk hash
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await importer();
+    } catch (err: any) {
+      const msg = String(err?.message || '').toLowerCase();
+      const isChunkError =
+        msg.includes('failed to fetch dynamically imported module') ||
+        msg.includes('importing a module script failed') ||
+        msg.includes('loading chunk');
+      const last = Number(sessionStorage.getItem('myturn_chunk_reload_at') || '0');
+      if (isChunkError && Date.now() - last > 15000) {
+        sessionStorage.setItem('myturn_chunk_reload_at', String(Date.now()));
+        if ('caches' in window) {
+          const keys = await caches.keys().catch(() => []);
+          await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+        }
+        window.location.reload();
+      }
+      throw err;
+    }
+  });
+}
+
 // Code-splitting: Lazy load heavy admin, landing & guided onboarding views
-const BarberDashboard = lazy(() => import('./components/BarberDashboard').then(m => ({ default: m.BarberDashboard })));
-const SuperAdminDashboard = lazy(() => import('./components/SuperAdminDashboard').then(m => ({ default: m.SuperAdminDashboard })));
-const PasswordReset = lazy(() => import('./components/PasswordReset').then(m => ({ default: m.PasswordReset })));
-const BusinessClaimModal = lazy(() => import('./components/BusinessClaimModal').then(m => ({ default: m.BusinessClaimModal })));
-const BusinessLandingPage = lazy(() => import('./components/BusinessLandingPage').then(m => ({ default: m.BusinessLandingPage })));
-const GuidedBusinessSetup = lazy(() => import('./components/GuidedBusinessSetup').then(m => ({ default: m.GuidedBusinessSetup })));
+const BarberDashboard = lazyWithRetry(() => import('./components/BarberDashboard').then(m => ({ default: m.BarberDashboard })));
+const SuperAdminDashboard = lazyWithRetry(() => import('./components/SuperAdminDashboard').then(m => ({ default: m.SuperAdminDashboard })));
+const PasswordReset = lazyWithRetry(() => import('./components/PasswordReset').then(m => ({ default: m.PasswordReset })));
+const BusinessClaimModal = lazyWithRetry(() => import('./components/BusinessClaimModal').then(m => ({ default: m.BusinessClaimModal })));
+const BusinessLandingPage = lazyWithRetry(() => import('./components/BusinessLandingPage').then(m => ({ default: m.BusinessLandingPage })));
+const GuidedBusinessSetup = lazyWithRetry(() => import('./components/GuidedBusinessSetup').then(m => ({ default: m.GuidedBusinessSetup })));
 
 type AppView =
   | 'landing'

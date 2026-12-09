@@ -22,13 +22,48 @@ export class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error, errorInfo: null };
   }
 
+  private isChunkLoadError = (error: Error | null): boolean => {
+    const msg = (error?.message || '').toLowerCase();
+    return (
+      msg.includes('failed to fetch dynamically imported module') ||
+      msg.includes('importing a module script failed') ||
+      msg.includes('loading chunk') ||
+      msg.includes('chunkloaderror')
+    );
+  };
+
+  private clearCachesAndReload = async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+      }
+    } catch {
+      // Ignore cache API errors
+    }
+    window.location.reload();
+  };
+
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an unhandled error:', error, errorInfo);
     this.setState({ errorInfo });
+
+    // Auto-recover silently once when a stale PWA cache points to old deployment chunks
+    if (this.isChunkLoadError(error)) {
+      const last = Number(sessionStorage.getItem('myturn_chunk_reload_at') || '0');
+      if (Date.now() - last > 15000) {
+        sessionStorage.setItem('myturn_chunk_reload_at', String(Date.now()));
+        this.clearCachesAndReload();
+      }
+    }
   }
 
   private handleReload = () => {
-    window.location.reload();
+    this.clearCachesAndReload();
   };
 
   private handleReset = () => {
