@@ -258,28 +258,13 @@ export const ClientUserHub: React.FC<ClientUserHubProps> = ({ onSelectBusiness, 
     setShowShareModal(true);
   };
 
-  const shareMessage = `¡Hola! 😃
-Quería contarte sobre Mi Turno, es una aplicación que uso para agendar mis citas sin necesidad de hacer fila, si la implementas en tu negocio, me ayudarías a aprovechar mejor mi tiempo. 
+  const shareMessage = `¡Hola! Te paso un dato que nos conviene a los dos.
 
-Te dejo el link para que la pruebes: ${window.location.origin}/
+Para no interrumpirte cuando estás trabajando (ni yo tener que hacer fila), mira esta app que estoy usando para sacar citas: https://www.miturno.me/
 
-Estoy seguro de que te va a encantar y te ahorrará muchísimo tiempo y llevara tu negocio a otro nivel. 
+Puedes crear tu perfil gratis en 2 minutos, se ve súper profesional y tus clientes reservan solos.
 
-Solo tienes que accede como profesional y crear una cuenta free. Configurala con tu marca, logo, colores, ubicación, horarios, servicios y demás en la sección ⚙️ Local. 
-
-Comparte tu negocio con tus otros clientes e invitalos a agendar su próxima cita descargando la webapp desde su navegador agregándola a la pantalla principal. 
-
-Listo, ya tienes una página web profesional de tu negocio que a la vez es; 
-       a. agenda
-       b. gestor de turnos en vivo cronometrado. 
-       c. comunicación con tus clientes. 
-       d. gestor de cobros y finanzas. 
-       e. generador de reportes estadísticos. 
-       f. canal de difusión y promoción. 
-       g. inventario inteligente. 
-       h. y asistente personal. 
-
-¡Cuéntame qué tal te va! Espero agendar mi proxima cita por Mi Turno.`;
+Pruébala y me avisas para agendar mi próxima cita por ahí.`;
 
   const handlePlatformShare = (platform: 'whatsapp' | 'gmail' | 'messenger' | 'instagram' | 'copy') => {
     const encodedMessage = encodeURIComponent(shareMessage);

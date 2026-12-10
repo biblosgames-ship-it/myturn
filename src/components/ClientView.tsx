@@ -5,6 +5,7 @@ import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
 import { getBusinessHoursInfo } from '../lib/scheduleUtils';
+import { formatServicePrice } from '../lib/priceUtils';
 
 // Helper to get local date in YYYY-MM-DD format
 const getLocalDateStr = (d?: Date) => {
@@ -19,7 +20,7 @@ interface BusinessData {
   professional: string;
   title: string;
   awards: string[];
-  services: { id: string, name: string, price: number, duration: number, icon: string }[];
+  services: { id: string, name: string, price: number, priceMax?: number | null, duration: number, icon: string }[];
   logo: string;
   coverUrl?: string;
   professionalPhoto?: string;
@@ -480,6 +481,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             id: s.id,
             name: s.name,
             price: s.price || 0,
+            priceMax: s.price_max ?? null,
             duration: s.duration_minutes || 30,
             icon: s.icon || 'Scissors'
           })) : [];
@@ -2039,7 +2041,9 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               </div>
               <div style={{ flex: 1 }}>
                 <div>{s.name}</div>
-                <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>${s.price} • {s.duration} min</div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                  <span style={{ color: 'var(--primary)', fontWeight: 800 }}>{formatServicePrice(s.price, s.priceMax)}</span> • {s.duration} min
+                </div>
               </div>
             </div>
           ))}

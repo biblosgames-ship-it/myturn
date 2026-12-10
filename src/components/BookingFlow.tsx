@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { formatServicePrice } from '../lib/priceUtils';
 
 interface Service {
   id: string;
   name: string;
   price: number;
+  priceMax?: number | null;
   duration: number;
   capacity: number;
   icon?: string;
@@ -149,6 +151,7 @@ export const BookingFlow: React.FC<{
           id: s.id,
           name: s.name,
           price: s.price,
+          priceMax: s.price_max ?? null,
           duration: s.duration_minutes,
           icon: s.icon,
           capacity: s.capacity || 1,
@@ -373,7 +376,7 @@ export const BookingFlow: React.FC<{
         `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
 
       const title = encodeURIComponent(`Cita: ${selectedService.name} - ${businessInfo.name}`);
-      const details = encodeURIComponent(`Servicio: ${selectedService.name}\nProfesional: ${selectedPro?.name || 'Asignado'}\nCliente: ${clientName || 'Cliente'}\nPrecio: $${selectedService.price}\n\nGestionado a través de Mi Turno.`);
+      const details = encodeURIComponent(`Servicio: ${selectedService.name}\nProfesional: ${selectedPro?.name || 'Asignado'}\nCliente: ${clientName || 'Cliente'}\nPrecio: ${formatServicePrice(selectedService.price, selectedService.priceMax)}\n\nGestionado a través de Mi Turno.`);
       const location = encodeURIComponent(businessInfo.address || '');
       const dates = `${formatGCal(start)}/${formatGCal(end)}`;
 
@@ -408,7 +411,7 @@ export const BookingFlow: React.FC<{
         `DTSTART:${formatIcs(start)}`,
         `DTEND:${formatIcs(end)}`,
         `SUMMARY:Cita: ${selectedService.name} - ${businessInfo.name}`,
-        `DESCRIPTION:Cita confirmada para ${selectedService.name}. Profesional: ${selectedPro?.name || 'Asignado'}. Precio: $${selectedService.price}`,
+        `DESCRIPTION:Cita confirmada para ${selectedService.name}. Profesional: ${selectedPro?.name || 'Asignado'}. Precio: ${formatServicePrice(selectedService.price, selectedService.priceMax)}`,
         `LOCATION:${businessInfo.address || ''}`,
         'STATUS:CONFIRMED',
         'END:VEVENT',
@@ -545,7 +548,7 @@ export const BookingFlow: React.FC<{
                       </p>
                     </div>
                   </div>
-                  <p style={{ fontWeight: 700, color: 'var(--primary)' }}>${(s.price || 0).toFixed(2)}</p>
+                  <p style={{ fontWeight: 700, color: 'var(--primary)', whiteSpace: 'nowrap' }}>{formatServicePrice(s.price, s.priceMax)}</p>
                 </div>
               ))}
             </div>
@@ -909,6 +912,10 @@ export const BookingFlow: React.FC<{
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Servicio</span>
                   <span style={{ fontWeight: 600 }}>{selectedService.name}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Precio</span>
+                  <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{formatServicePrice(selectedService.price, selectedService.priceMax)}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Profesional</span>

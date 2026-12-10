@@ -14,6 +14,7 @@ import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { AnalyticChart } from './ui/AnalyticChart';
 import { PricingPlans } from './PricingPlans';
+import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 import { MessageCircle, Play, Check, X, TrendingUp, LayoutDashboard, Settings, Share2, Copy, QrCode, Plus, Calendar, Package, Wallet, Users, Clock, Scissors, ChevronRight, Search, CheckCircle2, Pause, AlertCircle, LogOut, Printer, HelpCircle, MoreVertical, CreditCard, Shield, ShieldAlert, Lock, User, BarChart2, FileText, Download, Edit, Trash2, LifeBuoy, Send, Building, Layers, Bell, BellOff, Rocket, Star, Crown, Zap, Sparkles, ShoppingBag, Phone } from 'lucide-react';
 
 
@@ -1092,6 +1093,8 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     };
   }, [showCompleteModal, showPaymentModal]);
   const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'tarjeta' | 'transferencia' | 'credito'>('efectivo');
+  const [mainServiceChargePrice, setMainServiceChargePrice] = useState<number>(0);
+  const [savingFavPrice, setSavingFavPrice] = useState<boolean>(false);
   const [creditPhone, setCreditPhone] = useState('');
   const [creditNotes, setCreditNotes] = useState('');
   const [customersSubTab, setCustomersSubTab] = useState<'retention' | 'activity'>('retention');
@@ -1584,6 +1587,10 @@ const getPlanCapabilities = (planName: string) => {
     setExtraServices([]);
     setExtraProducts([]);
     setDiscountPercent(0);
+    const matchedMain = dbServices.find(
+      (sv) => sv.name.toLowerCase() === (apt.service || '').toLowerCase()
+    );
+    setMainServiceChargePrice(matchedMain ? Number(matchedMain.price) || 0 : 25);
 
     // Fetch fresh store products with stock
     if (tenantId) {
@@ -1892,13 +1899,58 @@ const getPlanCapabilities = (planName: string) => {
     setExtraProducts(prev => prev.filter((_, i) => i !== index));
   };
 
+  const handleAddFavoritePriceForService = async (serviceObj: any, rawAmount: number) => {
+    const val = Math.round(Number(rawAmount) * 100) / 100;
+    if (!serviceObj?.id || !Number.isFinite(val) || val <= 0) return;
+    const currentFavs = mergeFavoritePrices(serviceObj.id, serviceObj.favorite_prices);
+    if (currentFavs.includes(val)) return;
+    const nextFavs = normalizeFavoritePrices([...currentFavs, val]);
+    setSavingFavPrice(true);
+    setLocalFavoritePrices(serviceObj.id, nextFavs);
+    setDbServices((prev) =>
+      prev.map((s) => (s.id === serviceObj.id ? { ...s, favorite_prices: nextFavs } : s))
+    );
+    try {
+      await supabase
+        .from('services')
+        .update({ favorite_prices: nextFavs })
+        .eq('id', serviceObj.id);
+    } catch {
+      // Already saved locally if migration v68 not yet run
+    } finally {
+      setSavingFavPrice(false);
+    }
+  };
+
+  const handleRemoveFavoritePriceForService = async (serviceObj: any, priceToRemove: number) => {
+    if (!serviceObj?.id) return;
+    const currentFavs = mergeFavoritePrices(serviceObj.id, serviceObj.favorite_prices);
+    const nextFavs = currentFavs.filter((p) => p !== priceToRemove);
+    setLocalFavoritePrices(serviceObj.id, nextFavs);
+    setDbServices((prev) =>
+      prev.map((s) => (s.id === serviceObj.id ? { ...s, favorite_prices: nextFavs } : s))
+    );
+    try {
+      await supabase
+        .from('services')
+        .update({ favorite_prices: nextFavs })
+        .eq('id', serviceObj.id);
+    } catch {
+      // Already updated locally
+    }
+  };
+
   const finalizeService = async () => {
     if (!selectedAptForComplete) return;
     
     try {
-      // 1. Dynamic Pricing from All Services & Products
-      const mainServiceObj = dbServices.find(s => s.name === selectedAptForComplete.service);
-      let totalAmount = mainServiceObj ? Number(mainServiceObj.price) : 25;
+      // 1. Dynamic Pricing from All Services & Products (respecting custom/range charge price)
+      const mainServiceObj = dbServices.find(
+        s => s.name.toLowerCase() === (selectedAptForComplete.service || '').toLowerCase()
+      );
+      let totalAmount = Number.isFinite(mainServiceChargePrice) && mainServiceChargePrice >= 0
+        ? Number(mainServiceChargePrice)
+        : (mainServiceObj ? Number(mainServiceObj.price) : 25);
       
       // Add extra services
       extraServices.forEach(s => {
@@ -4445,10 +4497,174 @@ const getPlanCapabilities = (planName: string) => {
             )}
 
             <div style={{ background: 'var(--surface-hover)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1.5rem', border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '0.8rem', opacity: 0.7 }}>Servicio Principal:</span>
-                <span style={{ fontSize: '0.8rem', fontWeight: 700 }}>{selectedAptForComplete.service}</span>
-              </div>
+              {(() => {
+                const mainSvc = dbServices.find(
+                  (sv) => sv.name.toLowerCase() === (selectedAptForComplete.service || '').toLowerCase()
+                );
+                const minPrice = mainSvc ? Number(mainSvc.price) || 0 : 25;
+                const maxPrice =
+                  mainSvc?.price_max !== null &&
+                  mainSvc?.price_max !== undefined &&
+                  Number(mainSvc.price_max) > minPrice
+                    ? Number(mainSvc.price_max)
+                    : null;
+                const favPrices = mainSvc ? mergeFavoritePrices(mainSvc.id, mainSvc.favorite_prices) : [];
+                const isCurrentSavedFav = favPrices.includes(Math.round(Number(mainServiceChargePrice) * 100) / 100);
+                const rangeEndpoints = maxPrice ? [minPrice, maxPrice] : [];
+
+                return (
+                  <div style={{ marginBottom: '0.75rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <span style={{ fontSize: '0.72rem', opacity: 0.7, display: 'block' }}>Servicio Principal</span>
+                        <span style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--text)' }}>
+                          {selectedAptForComplete.service}
+                        </span>
+                        {maxPrice && (
+                          <span style={{ marginLeft: '0.4rem', fontSize: '0.68rem', fontWeight: 800, color: 'var(--primary)', background: 'rgba(245,158,11,0.14)', padding: '0.1rem 0.45rem', borderRadius: '999px' }}>
+                            {formatServicePrice(minPrice, maxPrice)}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Editable exact price input + Save Favorite button */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', background: 'var(--background)', border: '1px solid var(--primary)', borderRadius: '8px', padding: '0.2rem 0.45rem' }}>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--primary)', marginRight: '0.15rem' }}>$</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={mainServiceChargePrice}
+                            onChange={(e) => {
+                              const v = parseFloat(e.target.value);
+                              setMainServiceChargePrice(isNaN(v) ? 0 : Math.max(0, v));
+                            }}
+                            style={{
+                              width: '66px',
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--text)',
+                              fontWeight: 900,
+                              fontSize: '0.9rem',
+                              textAlign: 'right',
+                              outline: 'none'
+                            }}
+                            aria-label="Precio final a cobrar"
+                          />
+                        </div>
+                        {mainSvc && Number(mainServiceChargePrice) > 0 && !isCurrentSavedFav && (
+                          <button
+                            type="button"
+                            disabled={savingFavPrice}
+                            onClick={() => handleAddFavoritePriceForService(mainSvc, mainServiceChargePrice)}
+                            title="Guardar este precio como favorito para cobrar en 1 toque"
+                            style={{
+                              padding: '0.32rem 0.5rem',
+                              borderRadius: '8px',
+                              border: '1px solid rgba(245,158,11,0.45)',
+                              background: 'rgba(245,158,11,0.12)',
+                              color: '#fbbf24',
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.2rem',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            <Star size={11} /> Fav
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 1-Tap Quick Price Pills: Both Range Bounds + Saved Favorite Prices */}
+                    {(rangeEndpoints.length > 0 || favPrices.length > 0) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center', marginTop: '0.35rem' }}>
+                        {rangeEndpoints.map((ep, epIdx) => {
+                          const selected = Math.abs(mainServiceChargePrice - ep) < 0.01;
+                          return (
+                            <button
+                              key={`ep-${ep}`}
+                              type="button"
+                              onClick={() => setMainServiceChargePrice(ep)}
+                              style={{
+                                padding: '0.28rem 0.65rem',
+                                borderRadius: '999px',
+                                border: selected ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                                background: selected ? 'var(--primary)' : 'var(--background)',
+                                color: selected ? '#09090b' : 'var(--text)',
+                                fontSize: '0.73rem',
+                                fontWeight: 800,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {epIdx === 0 ? 'Mín ' : 'Máx '}
+                              {formatMoneyValue(ep)}
+                            </button>
+                          );
+                        })}
+
+                        {favPrices
+                          .filter((fp) => !rangeEndpoints.includes(fp))
+                          .map((fp) => {
+                            const selected = Math.abs(mainServiceChargePrice - fp) < 0.01;
+                            return (
+                              <span
+                                key={`fav-${fp}`}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  borderRadius: '999px',
+                                  border: selected ? '1.5px solid var(--primary)' : '1px solid rgba(245,158,11,0.35)',
+                                  background: selected ? 'var(--primary)' : 'rgba(245,158,11,0.1)',
+                                  overflow: 'hidden'
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setMainServiceChargePrice(fp)}
+                                  style={{
+                                    padding: '0.26rem 0.45rem 0.26rem 0.58rem',
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: selected ? '#09090b' : '#fbbf24',
+                                    fontSize: '0.73rem',
+                                    fontWeight: 800,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  ★ {formatMoneyValue(fp)}
+                                </button>
+                                {mainSvc && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveFavoritePriceForService(mainSvc, fp)}
+                                    title="Quitar precio favorito"
+                                    style={{
+                                      padding: '0.2rem 0.42rem 0.2rem 0.15rem',
+                                      border: 'none',
+                                      background: 'transparent',
+                                      color: selected ? '#09090b' : 'rgba(255,255,255,0.5)',
+                                      fontSize: '0.78rem',
+                                      fontWeight: 900,
+                                      cursor: 'pointer',
+                                      lineHeight: 1
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </span>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               
               {extraServices.map((ex, idx) => (
                 <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.3rem', alignItems: 'center' }}>
@@ -4475,7 +4691,7 @@ const getPlanCapabilities = (planName: string) => {
                 >
                   <option value="">-- Seleccionar Servicio --</option>
                   {dbServices.filter(s => s.name !== selectedAptForComplete.service).map(s => (
-                    <option key={s.id} value={s.id}>{s.name} (${s.price})</option>
+                    <option key={s.id} value={s.id}>{s.name} ({formatServicePrice(s.price, s.price_max)})</option>
                   ))}
                 </select>
               </div>
@@ -4551,9 +4767,7 @@ const getPlanCapabilities = (planName: string) => {
                 <span style={{ fontSize: '1rem', fontWeight: 800 }}>Total a Cobrar:</span>
                 <span style={{ fontSize: '1.5rem', fontWeight: 900, color: 'var(--primary)' }}>
                   ${(() => {
-                    if (!dbServices || dbServices.length === 0) return 'Calculando...';
-                    const mainS = dbServices.find(sv => sv.name.toLowerCase() === selectedAptForComplete?.service.toLowerCase());
-                    let base = mainS ? Number(mainS.price) : 25;
+                    let base = Number.isFinite(mainServiceChargePrice) ? Number(mainServiceChargePrice) : 0;
                     extraServices.forEach(ex => base += Number(ex.price));
                     extraProducts.forEach(ep => base += (Number(ep.price) * ep.quantity));
                     const disc = base * (discountPercent / 100);
@@ -4974,7 +5188,7 @@ const getPlanCapabilities = (planName: string) => {
                     {dbServices.length > 0 ? (
                       dbServices.map(s => (
                         <option key={s.id} value={s.name}>
-                          {s.name} (${s.price})
+                          {s.name} ({formatServicePrice(s.price, s.price_max)})
                         </option>
                       ))
                     ) : (
@@ -5066,7 +5280,7 @@ const getPlanCapabilities = (planName: string) => {
                   onChange={(e) => setEditingApt({...editingApt, service: e.target.value})}
                   className="input"
                 >
-                  {dbServices.map(s => <option key={s.id} value={s.name}>{s.name} - ${s.price}</option>)}
+                  {dbServices.map(s => <option key={s.id} value={s.name}>{s.name} - {formatServicePrice(s.price, s.price_max)}</option>)}
                 </select>
               </div>
 

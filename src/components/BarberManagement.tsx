@@ -13,6 +13,7 @@ import { isGlobalAdminEmail } from '../lib/adminConfig';
 import { compressImage, formatBytes } from '../lib/imageCompression';
 import { BUSINESS_NICHE_PRESETS, getPresetById } from '../lib/businessPresets';
 import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
+import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 
 const resolveNicheIdFromTenant = (category?: string | null, industry?: string | null): string => {
   const raw = `${industry || ''} ${category || ''}`
@@ -62,6 +63,8 @@ interface Service {
   id?: string;
   name: string;
   price: number;
+  priceMax?: number | null;
+  favoritePrices?: number[];
   duration: number;
   icon: string;
   capacity: number;
@@ -88,6 +91,7 @@ interface DaySchedule {
 
 export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) => {
   const [activeTab, setActiveTab] = useState<'services' | 'schedule' | 'brand' | 'reviews' | 'form' | 'promotions'>('brand');
+  const [favPriceDrafts, setFavPriceDrafts] = useState<Record<string, string>>({});
   const [currentTenantId, setCurrentTenantId] = useState<string | null>(tenantId);
   const [tenantPlan, setTenantPlan] = useState<string>('Free');
   const [customPromotions, setCustomPromotions] = useState<CustomPromotion[]>([]);
@@ -265,6 +269,8 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         id: s.id,
         name: s.name,
         price: s.price,
+        priceMax: s.price_max ?? null,
+        favoritePrices: mergeFavoritePrices(s.id, s.favorite_prices),
         duration: s.duration_minutes,
         icon: s.icon || 'Scissors',
         capacity: s.capacity || 1,
@@ -291,7 +297,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
   const addService = () => {
     // Generate a temporary UUID for the new service to avoid DB null constraint issues during upsert
     const newId = crypto.randomUUID();
-    setServices([...services, { id: newId, name: 'Nuevo Servicio', price: 0, duration: 30, icon: 'Star', capacity: 1, station_id: null }]);
+    setServices([...services, { id: newId, name: 'Nuevo Servicio', price: 0, priceMax: null, favoritePrices: [], duration: 30, icon: 'Star', capacity: 1, station_id: null }]);
   };
 
   const removeService = (index: number) => {
@@ -459,11 +465,19 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
 
       const toUpsert = services.map(s => {
         const isValid = s.id && uuidRegex.test(s.id);
+        const finalId = isValid ? s.id! : crypto.randomUUID();
+        const basePrice = Number(s.price) || 0;
+        const parsedMax = s.priceMax !== null && s.priceMax !== undefined && String(s.priceMax).trim() !== '' ? Number(s.priceMax) : null;
+        const validMax = parsedMax !== null && Number.isFinite(parsedMax) && parsedMax > basePrice ? parsedMax : null;
+        const cleanFavs = normalizeFavoritePrices(s.favoritePrices || []);
+        setLocalFavoritePrices(finalId, cleanFavs);
         return {
-          id: isValid ? s.id : crypto.randomUUID(),
+          id: finalId,
           tenant_id: tenantId,
           name: s.name,
-          price: Number(s.price) || 0,
+          price: basePrice,
+          price_max: validMax,
+          favorite_prices: cleanFavs,
           duration_minutes: Number(s.duration) || 30,
           icon: s.icon || 'Scissors',
           capacity: Number(s.capacity) || 1,
@@ -475,6 +489,13 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         console.log('Realizando upsert de servicios:', toUpsert.length);
         let { error: upError } = await supabase.from('services').upsert(toUpsert);
         
+        if (upError && (upError.message?.includes('price_max') || upError.message?.includes('favorite_prices'))) {
+          // Graceful fallback if migration v68 hasn't been executed yet in Supabase
+          const fallbackRows = toUpsert.map(({ price_max, favorite_prices, ...rest }) => rest);
+          const retrySchema = await supabase.from('services').upsert(fallbackRows);
+          upError = retrySchema.error;
+        }
+
         if (upError && upError.message?.includes('row-level security')) {
           // Re-verify legitimate business membership on the server and retry once
           try {
@@ -1436,8 +1457,8 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                     overflowX: 'auto',
                     scrollbarWidth: 'none'
                   }}>
-                    {/* PRICE */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.2rem', flexShrink: 0 }}>
+                    {/* PRICE (MIN + OPTIONAL MAX RANGE) */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
                       <span style={{ fontSize: '0.75rem', fontWeight: 900, color: 'var(--success)' }}>$</span>
                       <input 
                         type="number" 
@@ -1457,7 +1478,37 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                           fontSize: '0.85rem'
                         }}
                       />
-                      <span style={{ fontSize: '0.5rem', color: 'var(--text-muted)', fontWeight: 800 }}>PRECIO</span>
+                      <span style={{ fontSize: '0.5rem', color: 'var(--text-muted)', fontWeight: 800 }}>
+                        {s.priceMax && Number(s.priceMax) > Number(s.price) ? 'DESDE' : 'PRECIO'}
+                      </span>
+
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 800, marginLeft: '0.15rem' }}>–</span>
+                      <input
+                        type="number"
+                        placeholder="Hasta"
+                        value={s.priceMax ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          if (raw === '') {
+                            updateService(idx, 'priceMax', null);
+                          } else {
+                            const val = parseFloat(raw);
+                            updateService(idx, 'priceMax', isNaN(val) ? null : val);
+                          }
+                        }}
+                        title="Opcional: pon un precio máximo para mostrar rango (ej: 400 - 500)"
+                        style={{
+                          width: '62px',
+                          padding: '0.2rem 0.3rem',
+                          background: 'var(--background)',
+                          border: s.priceMax && Number(s.priceMax) > Number(s.price) ? '1px solid rgba(245,158,11,0.5)' : '1px dashed var(--border)',
+                          borderRadius: 'var(--radius-sm)',
+                          color: 'var(--text)',
+                          fontWeight: 700,
+                          fontSize: '0.82rem'
+                        }}
+                      />
+                      <span style={{ fontSize: '0.5rem', color: 'var(--text-muted)', fontWeight: 800 }}>HASTA</span>
                     </div>
 
                     <div style={{ width: '1px', height: '12px', background: 'var(--border)', flexShrink: 0 }}></div>
@@ -1567,6 +1618,115 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                         </select>
                       </div>
                     )}
+                  </div>
+
+                  {/* ROW 3: LIVE RANGE PREVIEW + QUICK FAVORITE PRICES */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.45rem',
+                      padding: '0.35rem 0.55rem',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'rgba(255,255,255,0.02)',
+                      border: '1px solid rgba(255,255,255,0.06)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.66rem', fontWeight: 800, color: 'var(--text-muted)' }}>
+                        Cliente ve:
+                      </span>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--primary)', background: 'rgba(245,158,11,0.12)', padding: '0.12rem 0.48rem', borderRadius: '999px' }}>
+                        {formatServicePrice(s.price, s.priceMax)}
+                      </span>
+
+                      {(s.favoritePrices || []).map((fav) => (
+                        <span
+                          key={fav}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.22rem',
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            color: '#fbbf24',
+                            background: 'rgba(245,158,11,0.08)',
+                            border: '1px solid rgba(245,158,11,0.28)',
+                            padding: '0.1rem 0.42rem',
+                            borderRadius: '999px'
+                          }}
+                        >
+                          ★ {formatMoneyValue(fav)}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextFavs = (s.favoritePrices || []).filter((p) => p !== fav);
+                              updateService(idx, 'favoritePrices', nextFavs);
+                            }}
+                            style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: 0, fontSize: '0.75rem', lineHeight: 1 }}
+                            title="Quitar precio favorito"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                      <input
+                        type="number"
+                        placeholder="+ Fav $"
+                        value={favPriceDrafts[s.id || String(idx)] || ''}
+                        onChange={(e) => setFavPriceDrafts((prev) => ({ ...prev, [s.id || String(idx)]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const val = parseFloat(favPriceDrafts[s.id || String(idx)] || '');
+                            if (Number.isFinite(val) && val > 0) {
+                              const nextFavs = normalizeFavoritePrices([...(s.favoritePrices || []), val]);
+                              updateService(idx, 'favoritePrices', nextFavs);
+                              setFavPriceDrafts((prev) => ({ ...prev, [s.id || String(idx)]: '' }));
+                            }
+                          }
+                        }}
+                        style={{
+                          width: '68px',
+                          padding: '0.18rem 0.35rem',
+                          borderRadius: '6px',
+                          background: 'var(--background)',
+                          border: '1px solid var(--border)',
+                          color: 'var(--text)',
+                          fontSize: '0.72rem',
+                          fontWeight: 700
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const val = parseFloat(favPriceDrafts[s.id || String(idx)] || '');
+                          if (Number.isFinite(val) && val > 0) {
+                            const nextFavs = normalizeFavoritePrices([...(s.favoritePrices || []), val]);
+                            updateService(idx, 'favoritePrices', nextFavs);
+                            setFavPriceDrafts((prev) => ({ ...prev, [s.id || String(idx)]: '' }));
+                          }
+                        }}
+                        style={{
+                          padding: '0.2rem 0.48rem',
+                          borderRadius: '6px',
+                          border: '1px solid rgba(245,158,11,0.4)',
+                          background: 'rgba(245,158,11,0.12)',
+                          color: '#fbbf24',
+                          fontSize: '0.66rem',
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                        title="Guardar precio favorito rápido para cobrar en 1 clic"
+                      >
+                        ★ Fav
+                      </button>
+                    </div>
                   </div>
                 </div>
                 
