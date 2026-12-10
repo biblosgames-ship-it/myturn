@@ -21,6 +21,7 @@ interface BusinessData {
   awards: string[];
   services: { id: string, name: string, price: number, duration: number, icon: string }[];
   logo: string;
+  coverUrl?: string;
   professionalPhoto?: string;
   rating: number;
   reviews: number;
@@ -499,6 +500,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             awards: [],
             services: serviceList,
             logo: tenant.logo || tenant.logo_url || '/logo-myturn.png',
+            coverUrl: tenant.cover_url || undefined,
             professionalPhoto: profPhoto,
             rating: tenant.rating_value || 5.0,
             reviews: tenant.reviews_count || 1,
@@ -1176,32 +1178,98 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
       </div>
 
       {/* Header Profile */}
-      <div className="card" style={{ padding: isSmallScreen ? '1rem' : '1.5rem', background: 'linear-gradient(135deg, var(--surface) 0%, rgba(245,158,11,0.05) 100%)' }}>
-        <div style={{ display: 'flex', gap: isSmallScreen ? '0.75rem' : '1.25rem', alignItems: 'center' }}>
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+      <div
+        className="card"
+        style={{
+          position: 'relative',
+          overflow: 'hidden',
+          padding: isSmallScreen
+            ? (business?.coverUrl ? '1.35rem 1rem 1.2rem' : '1.1rem 1rem')
+            : (business?.coverUrl ? '2rem 1.65rem 1.65rem' : '1.5rem'),
+          minHeight: business?.coverUrl ? (isSmallScreen ? '170px' : '210px') : undefined,
+          display: 'flex',
+          alignItems: 'flex-end',
+          background: business?.coverUrl
+            ? '#09090b'
+            : `radial-gradient(circle at top right, ${(business?.color || '#f59e0b')}36 0%, #141418 70%)`,
+          border: '1px solid rgba(255,255,255,0.12)'
+        }}
+      >
+        {/* Full-Bleed Business Cover Photo (matches directory card look) */}
+        {business?.coverUrl ? (
+          <img
+            src={business.coverUrl}
+            alt={business.name}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover'
+            }}
+          />
+        ) : business?.logo ? (
+          <img
+            src={business.logo}
+            alt=""
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: '-10%',
+              width: '120%',
+              height: '120%',
+              objectFit: 'cover',
+              opacity: 0.22,
+              filter: 'blur(16px)'
+            }}
+          />
+        ) : null}
+
+        {/* Dark Gradient Overlay for Crisp Readability */}
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: business?.coverUrl
+              ? 'linear-gradient(180deg, rgba(9,9,11,0.22) 0%, rgba(9,9,11,0.58) 48%, rgba(9,9,11,0.94) 100%)'
+              : 'linear-gradient(180deg, rgba(9,9,11,0.22) 0%, rgba(9,9,11,0.55) 55%, rgba(9,9,11,0.92) 100%)'
+          }}
+        />
+
+        <div style={{ position: 'relative', zIndex: 2, width: '100%', display: 'flex', gap: isSmallScreen ? '0.85rem' : '1.25rem', alignItems: 'center' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
             <img 
               src={business?.logo} 
               alt={business?.name} 
-              style={{ width: isSmallScreen ? '64px' : '84px', height: isSmallScreen ? '64px' : '84px', borderRadius: 'var(--radius-lg)', objectFit: 'cover', border: '2px solid var(--border)' }} 
+              style={{
+                width: isSmallScreen ? '64px' : '84px',
+                height: isSmallScreen ? '64px' : '84px',
+                borderRadius: 'var(--radius-lg)',
+                objectFit: 'cover',
+                border: '2px solid rgba(255,255,255,0.22)',
+                boxShadow: '0 8px 22px rgba(0,0,0,0.48)',
+                background: '#09090b'
+              }} 
             />
             {business?.professionalPhoto && (
               <div style={{ 
                 position: 'absolute', 
-                bottom: '-25px', 
-                right: '-15px', 
-                width: isSmallScreen ? '40px' : '50px', 
-                height: isSmallScreen ? '40px' : '50px', 
+                bottom: '-10px', 
+                right: '-10px', 
+                width: isSmallScreen ? '36px' : '44px', 
+                height: isSmallScreen ? '36px' : '44px', 
                 borderRadius: '50%', 
-                border: '3px solid var(--surface)', 
+                border: '2.5px solid #09090b', 
                 overflow: 'hidden',
-                boxShadow: '0 4px 10px rgba(0,0,0,0.3)',
-                background: 'var(--surface)'
+                boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
+                background: '#09090b'
               }}>
                 <img src={business.professionalPhoto} alt="Pro" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               </div>
             )}
             {!business?.professionalPhoto && (
-              <div style={{ position: 'absolute', bottom: '-8px', right: '-8px', background: 'var(--primary)', color: 'black', padding: '4px', borderRadius: '50%', border: '2px solid var(--surface)' }}>
+              <div style={{ position: 'absolute', bottom: '-6px', right: '-6px', background: 'var(--primary)', color: 'black', padding: '4px', borderRadius: '50%', border: '2px solid #09090b' }}>
                 <Award size={14} />
               </div>
             )}
@@ -1212,16 +1280,18 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               fontWeight: 900, 
               letterSpacing: '-0.5px', 
               margin: 0,
+              color: '#ffffff',
+              textShadow: '0 2px 12px rgba(0,0,0,0.65)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis'
             }} title={business?.name}>
               {business?.name} <Sparkles size={isSmallScreen ? 16 : 20} style={{ display: 'inline', color: 'var(--primary)', marginBottom: '4px' }} />
             </h2>
-            <div style={{ color: 'var(--primary)', fontSize: '0.875rem', fontWeight: 800, marginTop: '0.2rem', textTransform: 'uppercase' }}>
+            <div style={{ color: 'var(--primary)', fontSize: '0.875rem', fontWeight: 800, marginTop: '0.2rem', textTransform: 'uppercase', textShadow: '0 1px 8px rgba(0,0,0,0.65)' }}>
               {business?.professional}
             </div>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, margin: '0.1rem 0 0' }}>
+            <p style={{ fontSize: '0.76rem', color: 'rgba(255,255,255,0.8)', fontWeight: 600, margin: '0.1rem 0 0', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}>
               {business?.title}
             </p>
             <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem', marginTop: '0.55rem' }}>
@@ -1230,11 +1300,12 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.3rem',
-                  padding: '0.2rem 0.58rem',
+                  padding: '0.22rem 0.6rem',
                   borderRadius: '999px',
                   fontSize: '0.7rem',
                   fontWeight: 800,
-                  background: businessHoursInfo.bgColor,
+                  background: 'rgba(9,9,11,0.72)',
+                  backdropFilter: 'blur(8px)',
                   color: businessHoursInfo.textColor,
                   border: `1px solid ${businessHoursInfo.borderColor}`
                 }}
@@ -1249,13 +1320,14 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.3rem',
-                  padding: '0.2rem 0.6rem',
+                  padding: '0.22rem 0.65rem',
                   borderRadius: '999px',
                   fontSize: '0.7rem',
                   fontWeight: 700,
-                  background: 'rgba(255,255,255,0.06)',
-                  color: 'var(--text)',
-                  border: '1px solid var(--border)',
+                  background: 'rgba(9,9,11,0.72)',
+                  backdropFilter: 'blur(8px)',
+                  color: '#f4f4f5',
+                  border: '1px solid rgba(255,255,255,0.16)',
                   cursor: 'pointer'
                 }}
               >
@@ -1270,10 +1342,10 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               >
                 <div 
                   onClick={() => document.getElementById('testimonios-section')?.scrollIntoView({ behavior: 'smooth' })}
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'var(--text-muted)', fontSize: '0.8rem', cursor: 'pointer' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'rgba(255,255,255,0.78)', fontSize: '0.8rem', cursor: 'pointer' }}
                 >
                   <Star size={12} color="#f59e0b" fill="#f59e0b" />
-                  <span style={{ color: 'var(--text)', fontWeight: 800 }}>
+                  <span style={{ color: '#ffffff', fontWeight: 800 }}>
                     {approvedReviews.length > 0 
                       ? (approvedReviews.reduce((acc, r) => acc + r.rating, 0) / approvedReviews.length).toFixed(1)
                       : (business?.rating || 5.0)}
@@ -1284,7 +1356,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                 </div>
                 <button 
                   onClick={() => setShowReviewModal(true)}
-                  style={{ background: 'none', border: 'none', color: '#6b7280', fontSize: '0.75rem', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0 }}
+                  style={{ background: 'none', border: 'none', color: '#d4d4d8', fontSize: '0.75rem', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0 }}
                 >
                   Dejar opinión
                 </button>

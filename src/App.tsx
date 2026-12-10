@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { User, LayoutDashboard, Menu, X, Phone, LogOut, Loader2, Sparkles, Rocket } from 'lucide-react';
 import { ClientView } from './components/ClientView';
+import { ClientAuth } from './components/ClientAuth';
 import { BarberAuth } from './components/BarberAuth';
 import { supabase } from './lib/supabase';
 import { isGlobalAdminEmail } from './lib/adminConfig';
@@ -71,6 +72,7 @@ function App() {
   const [showInstallBanner, setShowInstallBanner] = useState(false);
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
   const [user, setUser] = useState<any>(null);
+  const [showClientAuthModal, setShowClientAuthModal] = useState(false);
   const [showProfileEditor, setShowProfileEditor] = useState(false);
   const [editData, setEditData] = useState({ full_name: '', phone: '' });
   const [profileLoading, setProfileLoading] = useState(false);
@@ -608,6 +610,25 @@ function App() {
           >
             Agendar Turno
           </div>
+          {!user && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsMenuOpen(false);
+                setShowClientAuthModal(true);
+              }}
+              className="btn btn-primary"
+              style={{
+                padding: isSmallScreen ? '0.38rem 0.72rem' : '0.42rem 0.95rem',
+                fontSize: isSmallScreen ? '0.72rem' : '0.78rem',
+                fontWeight: 900,
+                borderRadius: 'var(--radius-full)',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              Entrar
+            </button>
+          )}
           <button 
             className="btn btn-outline" 
             style={{ 
@@ -760,6 +781,31 @@ function App() {
           </button>
         </div>
       </footer>
+
+      {/* Client Login / Signup Modal (triggered from Header "Entrar" button) */}
+      {showClientAuthModal && (
+        <div
+          onClick={() => setShowClientAuthModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.85)',
+            backdropFilter: 'blur(10px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10002,
+            padding: '1rem'
+          }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '420px' }}>
+            <ClientAuth
+              onSuccess={() => setShowClientAuthModal(false)}
+              onClose={() => setShowClientAuthModal(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Profile Editor Modal */}
       {showProfileEditor && (

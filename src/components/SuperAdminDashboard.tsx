@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { compressImage, formatBytes } from '../lib/imageCompression';
 import { BusinessQrPosterModal } from './BusinessQrPosterModal';
+import { DEFAULT_PLATFORM_TESTIMONIALS, type PlatformTestimonial } from '../lib/defaultTestimonials';
 
 interface SupportTicket {
   id: string;
@@ -128,7 +129,7 @@ interface SuperAdminDashboardProps {
 }
 
 export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwitchToBarber }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'businesses' | 'plans' | 'tickets' | 'ads' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'businesses' | 'plans' | 'tickets' | 'ads' | 'testimonials' | 'settings'>('overview');
   const [businessListFilter, setBusinessListFilter] = useState<'paid' | 'free' | 'invites' | 'all'>('paid');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -160,6 +161,56 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
     type: 'cintillo' as 'cintillo' | 'banner' | 'popup',
     priority: 10
   });
+
+  // Platform Testimonials (Opiniones en Home) state
+  const [platformTestimonials, setPlatformTestimonials] = useState<PlatformTestimonial[]>([]);
+  const [testimonialsLoading, setTestimonialsLoading] = useState(false);
+  const [testimonialsTableMissing, setTestimonialsTableMissing] = useState(false);
+  const [showTestimonialsPublic, setShowTestimonialsPublic] = useState<boolean>(() => {
+    return typeof window !== 'undefined' && localStorage.getItem('myturn_show_testimonials') === 'true';
+  });
+  const [togglingTestimonialsVisibility, setTogglingTestimonialsVisibility] = useState(false);
+  const [showTestimonialModal, setShowTestimonialModal] = useState(false);
+  const [editingTestimonial, setEditingTestimonial] = useState<PlatformTestimonial | null>(null);
+  const [isUploadingTestimonialPhoto, setIsUploadingTestimonialPhoto] = useState(false);
+  const [savingTestimonial, setSavingTestimonial] = useState(false);
+  const [testimonialForm, setTestimonialForm] = useState({
+    title: '',
+    comment: '',
+    author_name: '',
+    author_location: 'Santo Domingo, Rep. Dom.',
+    author_photo_url: '',
+    rating: 5,
+    sort_order: 1
+  });
+
+  const handleOpenNewTestimonial = () => {
+    setEditingTestimonial(null);
+    setTestimonialForm({
+      title: '',
+      comment: '',
+      author_name: '',
+      author_location: 'Santo Domingo, Rep. Dom.',
+      author_photo_url: '',
+      rating: 5,
+      sort_order: platformTestimonials.length + 1
+    });
+    setShowTestimonialModal(true);
+  };
+
+  const handleOpenEditTestimonial = (item: PlatformTestimonial) => {
+    setEditingTestimonial(item);
+    setTestimonialForm({
+      title: item.title,
+      comment: item.comment,
+      author_name: item.author_name,
+      author_location: item.author_location || 'Santo Domingo, Rep. Dom.',
+      author_photo_url: item.author_photo_url || '',
+      rating: Number(item.rating) || 5,
+      sort_order: Number(item.sort_order) || 1
+    });
+    setShowTestimonialModal(true);
+  };
 
   const handleOpenEditAd = (ad: PlatformAd) => {
     setEditingAd(ad);
@@ -531,6 +582,203 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
     }
   };
 
+  const fetchPlatformTestimonials = async () => {
+    setTestimonialsLoading(true);
+    try {
+      const [{ data, error }, { data: settingRow, error: settingErr }] = await Promise.all([
+        supabase
+          .from('platform_testimonials')
+          .select('*')
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('platform_settings')
+          .select('value')
+          .eq('key', 'show_testimonials')
+          .maybeSingle()
+      ]);
+
+      if (!settingErr && settingRow?.value && typeof (settingRow.value as any).enabled === 'boolean') {
+        const enabled = Boolean((settingRow.value as any).enabled);
+        setShowTestimonialsPublic(enabled);
+        localStorage.setItem('myturn_show_testimonials', String(enabled));
+      }
+
+      if (error) {
+        if (error.code === '42P01' || error.message?.toLowerCase().includes('platform_testimonials')) {
+          setTestimonialsTableMissing(true);
+        }
+        return;
+      }
+      setTestimonialsTableMissing(false);
+      setPlatformTestimonials((data || []) as PlatformTestimonial[]);
+    } catch (e) {
+      console.warn('Could not fetch platform testimonials:', e);
+    } finally {
+      setTestimonialsLoading(false);
+    }
+  };
+
+  const handleToggleTestimonialsPublic = async () => {
+    const nextEnabled = !showTestimonialsPublic;
+    setTogglingTestimonialsVisibility(true);
+    try {
+      const { error } = await supabase
+        .from('platform_settings')
+        .upsert(
+          {
+            key: 'show_testimonials',
+            value: { enabled: nextEnabled },
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'key' }
+        );
+      if (error) {
+        if (error.code === '42P01' || error.message?.toLowerCase().includes('platform_settings')) {
+          setTestimonialsTableMissing(true);
+          // Still update local preview state
+          setShowTestimonialsPublic(nextEnabled);
+          localStorage.setItem('myturn_show_testimonials', String(nextEnabled));
+          alert('Se cambió en tu vista local. Ejecuta la migración v67 en Supabase para que aplique a todos los usuarios.');
+          return;
+        }
+        throw error;
+      }
+      setShowTestimonialsPublic(nextEnabled);
+      localStorage.setItem('myturn_show_testimonials', String(nextEnabled));
+    } catch (err: any) {
+      alert('No se pudo actualizar la visibilidad: ' + (err?.message || ''));
+    } finally {
+      setTogglingTestimonialsVisibility(false);
+    }
+  };
+
+  const handleUploadTestimonialPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingTestimonialPhoto(true);
+    try {
+      const compressed = await compressImage(file, {
+        maxWidth: 280,
+        maxHeight: 280,
+        quality: 0.84,
+        mimeType: 'image/webp'
+      });
+      const fileName = `testimonial_avatar_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.webp`;
+      const { error: uploadErr } = await supabase.storage
+        .from('logos')
+        .upload(fileName, compressed.file, {
+          contentType: 'image/webp',
+          upsert: true
+        });
+      if (uploadErr) throw uploadErr;
+      const { data: { publicUrl } } = supabase.storage.from('logos').getPublicUrl(fileName);
+      setTestimonialForm(prev => ({ ...prev, author_photo_url: publicUrl }));
+    } catch (err: any) {
+      console.error('Error uploading testimonial photo:', err);
+      alert('Error al subir la foto del autor: ' + (err?.message || 'Verifica tu conexión'));
+    } finally {
+      setIsUploadingTestimonialPhoto(false);
+    }
+  };
+
+  const handleSubmitTestimonial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testimonialForm.title.trim() || !testimonialForm.comment.trim() || !testimonialForm.author_name.trim()) return;
+    setSavingTestimonial(true);
+    try {
+      const payload = {
+        title: testimonialForm.title.trim(),
+        comment: testimonialForm.comment.trim(),
+        author_name: testimonialForm.author_name.trim(),
+        author_location: testimonialForm.author_location.trim() || 'Santo Domingo, Rep. Dom.',
+        author_photo_url: testimonialForm.author_photo_url.trim() || null,
+        rating: Math.min(5, Math.max(1, Number(testimonialForm.rating) || 5)),
+        sort_order: Number(testimonialForm.sort_order) || 1
+      };
+
+      if (editingTestimonial) {
+        const { data, error } = await supabase
+          .from('platform_testimonials')
+          .update(payload)
+          .eq('id', editingTestimonial.id)
+          .select()
+          .single();
+        if (error) throw error;
+        if (data) {
+          setPlatformTestimonials(prev =>
+            prev.map(item => (item.id === editingTestimonial.id ? (data as PlatformTestimonial) : item))
+              .sort((a, b) => a.sort_order - b.sort_order)
+          );
+        }
+      } else {
+        const { data, error } = await supabase
+          .from('platform_testimonials')
+          .insert({ ...payload, is_active: true })
+          .select()
+          .single();
+        if (error) throw error;
+        if (data) {
+          setPlatformTestimonials(prev => [...prev, data as PlatformTestimonial].sort((a, b) => a.sort_order - b.sort_order));
+        }
+      }
+
+      setTestimonialsTableMissing(false);
+      setShowTestimonialModal(false);
+      setEditingTestimonial(null);
+    } catch (err: any) {
+      alert('Error al guardar testimonio: ' + (err?.message || 'Ejecuta la migración v67 en Supabase primero'));
+    } finally {
+      setSavingTestimonial(false);
+    }
+  };
+
+  const handleToggleTestimonialStatus = async (id: string, currentActive: boolean) => {
+    const { error } = await supabase
+      .from('platform_testimonials')
+      .update({ is_active: !currentActive })
+      .eq('id', id);
+    if (!error) {
+      setPlatformTestimonials(prev =>
+        prev.map(item => (item.id === id ? { ...item, is_active: !currentActive } : item))
+      );
+    }
+  };
+
+  const handleDeleteTestimonial = async (id: string) => {
+    if (!confirm('¿Seguro que deseas eliminar este comentario?')) return;
+    const { error } = await supabase.from('platform_testimonials').delete().eq('id', id);
+    if (!error) {
+      setPlatformTestimonials(prev => prev.filter(item => item.id !== id));
+    }
+  };
+
+  const handleSeedDefaultTestimonials = async () => {
+    setTestimonialsLoading(true);
+    try {
+      const rows = DEFAULT_PLATFORM_TESTIMONIALS.map(({ title, comment, author_name, author_location, author_photo_url, rating, sort_order }) => ({
+        title,
+        comment,
+        author_name,
+        author_location,
+        author_photo_url: author_photo_url || null,
+        rating,
+        is_active: true,
+        sort_order
+      }));
+      const { data, error } = await supabase.from('platform_testimonials').insert(rows).select();
+      if (error) throw error;
+      if (data) {
+        setTestimonialsTableMissing(false);
+        setPlatformTestimonials((data as PlatformTestimonial[]).sort((a, b) => a.sort_order - b.sort_order));
+      }
+    } catch (err: any) {
+      alert('No se pudieron cargar las muestras: ' + (err?.message || 'Verifica la migración v67 en Supabase'));
+    } finally {
+      setTestimonialsLoading(false);
+    }
+  };
+
   const handleToggleFeatured = async (tenantId: string, currentFeatured: boolean) => {
     try {
       const newFeatured = !currentFeatured;
@@ -642,6 +890,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
     fetchTenants();
     fetchSupportTickets();
     fetchPlatformAds();
+    fetchPlatformTestimonials();
   }, []);
   const [showSuccessToast, setShowSuccessToast] = useState(false);
   const [selectedTenantForPayment, setSelectedTenantForPayment] = useState<Tenant | null>(null);
@@ -963,6 +1212,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
             { id: 'businesses', label: 'Gestión Negocios', icon: Building2 },
             { id: 'plans', label: 'Planes SaaS', icon: CreditCard },
             { id: 'ads', label: 'Publicidad & Promos', icon: Megaphone },
+            { id: 'testimonials', label: 'Testimonios App', icon: MessageSquare },
             { id: 'tickets', label: 'Soporte Técnico', icon: LifeBuoy },
             { id: 'settings', label: 'Configuración', icon: Settings },
           ].map(item => (
@@ -2021,6 +2271,268 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
           </div>
         )}
 
+        {activeTab === 'testimonials' && (
+          <div className="animate-fade-in">
+            <header style={{ marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+              <div>
+                <h1 style={{ fontSize: '2rem', fontWeight: 900, marginBottom: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <MessageSquare size={28} color="var(--primary)" /> Testimonios de la App
+                </h1>
+                <p style={{ color: 'var(--text-muted)', margin: 0 }}>
+                  Administra los comentarios de clientes y dueños de negocios que aparecen al final de la página principal (se muestran hasta 4 activos).
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+                {platformTestimonials.length === 0 && !testimonialsTableMissing && (
+                  <button
+                    className="btn btn-outline"
+                    onClick={handleSeedDefaultTestimonials}
+                    disabled={testimonialsLoading}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}
+                  >
+                    <Sparkles size={16} />
+                    Cargar 4 muestras RD
+                  </button>
+                )}
+                <button
+                  className="btn btn-primary"
+                  onClick={handleOpenNewTestimonial}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+                >
+                  <Plus size={18} />
+                  Nuevo Comentario
+                </button>
+              </div>
+            </header>
+
+            {/* Master Visibility Toggle Card */}
+            <div
+              className="card"
+              style={{
+                padding: '1.1rem 1.3rem',
+                marginBottom: '1.5rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '1rem',
+                border: showTestimonialsPublic
+                  ? '1.5px solid rgba(16,185,129,0.45)'
+                  : '1px solid rgba(255,255,255,0.12)',
+                background: showTestimonialsPublic
+                  ? 'rgba(16,185,129,0.06)'
+                  : 'rgba(255,255,255,0.02)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+                <div
+                  style={{
+                    width: '12px',
+                    height: '12px',
+                    borderRadius: '999px',
+                    background: showTestimonialsPublic ? '#10b981' : '#71717a',
+                    boxShadow: showTestimonialsPublic ? '0 0 12px rgba(16,185,129,0.65)' : 'none',
+                    flexShrink: 0
+                  }}
+                />
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: 900, fontSize: '0.95rem', color: '#fff' }}>
+                      Sección de Comentarios en Página Principal
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '0.68rem',
+                        fontWeight: 800,
+                        padding: '0.18rem 0.55rem',
+                        borderRadius: '999px',
+                        background: showTestimonialsPublic ? 'rgba(16,185,129,0.16)' : 'rgba(113,113,122,0.2)',
+                        color: showTestimonialsPublic ? '#34d399' : '#d4d4d8'
+                      }}
+                    >
+                      {showTestimonialsPublic ? 'VISIBLE' : 'OCULTA'}
+                    </span>
+                  </div>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    {showTestimonialsPublic
+                      ? 'Los visitantes pueden ver los comentarios activos debajo de la imagen final.'
+                      : 'Oculta para los visitantes mientras recopilas comentarios reales.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className={`btn ${showTestimonialsPublic ? 'btn-outline' : 'btn-primary'}`}
+                onClick={handleToggleTestimonialsPublic}
+                disabled={togglingTestimonialsVisibility}
+                style={{
+                  padding: '0.55rem 1.1rem',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  borderColor: showTestimonialsPublic ? 'rgba(239,68,68,0.45)' : undefined,
+                  color: showTestimonialsPublic ? '#fca5a5' : undefined
+                }}
+              >
+                {togglingTestimonialsVisibility && <Loader2 size={14} className="animate-spin" />}
+                {showTestimonialsPublic ? 'Ocultar de la página' : 'Mostrar en la página'}
+              </button>
+            </div>
+
+            {testimonialsTableMissing && (
+              <div
+                className="card"
+                style={{
+                  padding: '1.15rem 1.25rem',
+                  marginBottom: '1.5rem',
+                  border: '1px solid rgba(245,158,11,0.45)',
+                  background: 'rgba(245,158,11,0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.85rem'
+                }}
+              >
+                <AlertCircle size={22} color="#fbbf24" style={{ flexShrink: 0 }} />
+                <div style={{ fontSize: '0.85rem', color: '#fde68a', lineHeight: 1.45 }}>
+                  <strong>Falta crear la tabla en Supabase:</strong> ejecuta el archivo{' '}
+                  <code>supabase_migration_v67_platform_testimonials.sql</code> en el SQL Editor para guardar y editar comentarios reales. Mientras tanto, la página pública muestra las 4 muestras de República Dominicana automáticamente.
+                </div>
+              </div>
+            )}
+
+            {testimonialsLoading ? (
+              <div style={{ textAlign: 'center', padding: '3rem' }}>
+                <Loader2 className="animate-spin" size={32} style={{ margin: '0 auto', color: 'var(--primary)' }} />
+              </div>
+            ) : platformTestimonials.length === 0 ? (
+              <div className="card" style={{ padding: '2.5rem', textAlign: 'center' }}>
+                <MessageSquare size={38} style={{ margin: '0 auto 0.85rem', color: 'var(--text-muted)' }} />
+                <h3 style={{ fontSize: '1.1rem', fontWeight: 800, marginBottom: '0.45rem' }}>
+                  Aún no hay comentarios guardados en la base de datos
+                </h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '1.25rem', maxWidth: '480px', marginInline: 'auto' }}>
+                  Mientras agregas los testimonios reales, la app muestra automáticamente 4 comentarios de ejemplo de República Dominicana.
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                  <button className="btn btn-primary" onClick={handleOpenNewTestimonial}>
+                    <Plus size={16} /> Crear Primer Comentario
+                  </button>
+                  {!testimonialsTableMissing && (
+                    <button className="btn btn-outline" onClick={handleSeedDefaultTestimonials}>
+                      <Sparkles size={16} /> Cargar 4 muestras RD para editar
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '1rem' }}>
+                {platformTestimonials.map((item) => (
+                  <div
+                    key={item.id}
+                    className="card"
+                    style={{
+                      padding: '1.15rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.7rem',
+                      border: item.is_active ? '1px solid rgba(245,158,11,0.35)' : '1px solid var(--border)',
+                      opacity: item.is_active ? 1 : 0.65
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
+                        {Array.from({ length: 5 }).map((_, idx) => (
+                          <Star
+                            key={idx}
+                            size={13}
+                            fill={idx < (Number(item.rating) || 5) ? '#fbbf24' : 'transparent'}
+                            color={idx < (Number(item.rating) || 5) ? '#fbbf24' : 'rgba(255,255,255,0.2)'}
+                          />
+                        ))}
+                        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: '0.35rem', fontWeight: 700 }}>
+                          #{item.sort_order}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTestimonialStatus(item.id, item.is_active)}
+                        style={{
+                          padding: '0.2rem 0.55rem',
+                          borderRadius: '999px',
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                          border: 'none',
+                          cursor: 'pointer',
+                          background: item.is_active ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.06)',
+                          color: item.is_active ? '#34d399' : 'var(--text-muted)'
+                        }}
+                      >
+                        {item.is_active ? '● ACTIVO' : 'OCULTO'}
+                      </button>
+                    </div>
+
+                    <h3 style={{ fontSize: '0.95rem', fontWeight: 800, margin: 0, color: '#fff' }}>
+                      {item.title}
+                    </h3>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
+                      {item.comment}
+                    </p>
+
+                    <div style={{ marginTop: 'auto', paddingTop: '0.65rem', borderTop: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+                        {item.author_photo_url ? (
+                          <img
+                            src={item.author_photo_url}
+                            alt={item.author_name}
+                            style={{ width: '36px', height: '36px', borderRadius: '999px', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.18)', flexShrink: 0 }}
+                          />
+                        ) : (
+                          <div style={{ width: '36px', height: '36px', borderRadius: '999px', background: 'rgba(245,158,11,0.15)', color: '#fbbf24', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '0.78rem', flexShrink: 0 }}>
+                            {(item.author_name || 'M').slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <p style={{ margin: 0, fontWeight: 800, fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {item.author_name}
+                          </p>
+                          <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {item.author_location}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.35rem', flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => handleOpenEditTestimonial(item)}
+                          style={{ padding: '0.38rem', color: '#3b82f6', borderColor: 'rgba(59,130,246,0.3)' }}
+                          title="Editar comentario"
+                        >
+                          <Edit size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => handleDeleteTestimonial(item.id)}
+                          style={{ padding: '0.38rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.3)' }}
+                          title="Eliminar comentario"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {activeTab === 'settings' && (
           <div className="animate-fade-in">
             <header style={{ marginBottom: '2.5rem' }}>
@@ -2734,6 +3246,216 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 Guardar Cambios
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Platform Testimonial Create / Edit Modal */}
+      {showTestimonialModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 4050,
+            backdropFilter: 'blur(8px)',
+            padding: '1rem'
+          }}
+        >
+          <div className="card animate-scale-in" style={{ width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto', padding: '1.75rem', display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+            <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <div style={{ width: '42px', height: '42px', background: 'rgba(245,158,11,0.12)', color: 'var(--primary)', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <MessageSquare size={22} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: '1.18rem', fontWeight: 900, margin: 0 }}>
+                    {editingTestimonial ? 'Editar Comentario' : 'Nuevo Comentario'}
+                  </h3>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0 }}>
+                    Se mostrará debajo de la imagen final en la página principal
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => {
+                  setShowTestimonialModal(false);
+                  setEditingTestimonial(null);
+                }}
+                style={{ padding: '0.4rem', borderRadius: '50%' }}
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <form onSubmit={handleSubmitTestimonial} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
+              {/* Author Photo Upload + Preview */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.85rem', borderRadius: '12px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
+                {testimonialForm.author_photo_url ? (
+                  <img
+                    src={testimonialForm.author_photo_url}
+                    alt="Autor"
+                    style={{ width: '56px', height: '56px', borderRadius: '999px', objectFit: 'cover', border: '2px solid var(--primary)', flexShrink: 0 }}
+                  />
+                ) : (
+                  <div style={{ width: '56px', height: '56px', borderRadius: '999px', background: 'rgba(245,158,11,0.14)', color: '#fbbf24', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '1rem', flexShrink: 0 }}>
+                    {(testimonialForm.author_name || 'AU').slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <label
+                      className="btn btn-outline"
+                      style={{ padding: '0.42rem 0.8rem', fontSize: '0.75rem', cursor: isUploadingTestimonialPhoto ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                    >
+                      {isUploadingTestimonialPhoto ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                      {isUploadingTestimonialPhoto ? 'Subiendo...' : 'Subir foto del autor'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadTestimonialPhoto}
+                        disabled={isUploadingTestimonialPhoto}
+                        style={{ display: 'none' }}
+                      />
+                    </label>
+                    {testimonialForm.author_photo_url && (
+                      <button
+                        type="button"
+                        onClick={() => setTestimonialForm(prev => ({ ...prev, author_photo_url: '' }))}
+                        style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Quitar foto
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="url"
+                    className="input"
+                    placeholder="O pega URL directa de la foto (opcional)"
+                    value={testimonialForm.author_photo_url}
+                    onChange={(e) => setTestimonialForm(prev => ({ ...prev, author_photo_url: e.target.value }))}
+                    style={{ fontSize: '0.76rem', padding: '0.45rem 0.65rem' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="label" style={{ fontSize: '0.75rem', fontWeight: 800 }}>TÍTULO BREVE *</label>
+                <input
+                  type="text"
+                  required
+                  className="input"
+                  placeholder="Ej: La mejor plataforma de reservas"
+                  value={testimonialForm.title}
+                  onChange={(e) => setTestimonialForm(prev => ({ ...prev, title: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className="label" style={{ fontSize: '0.75rem', fontWeight: 800 }}>COMENTARIO *</label>
+                <textarea
+                  required
+                  rows={3}
+                  className="input"
+                  placeholder="Escribe un comentario corto y real sobre Mi Turno..."
+                  value={testimonialForm.comment}
+                  onChange={(e) => setTestimonialForm(prev => ({ ...prev, comment: e.target.value }))}
+                  style={{ resize: 'vertical' }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div>
+                  <label className="label" style={{ fontSize: '0.75rem', fontWeight: 800 }}>NOMBRE DEL AUTOR *</label>
+                  <input
+                    type="text"
+                    required
+                    className="input"
+                    placeholder="Ej: Carla M."
+                    value={testimonialForm.author_name}
+                    onChange={(e) => setTestimonialForm(prev => ({ ...prev, author_name: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="label" style={{ fontSize: '0.75rem', fontWeight: 800 }}>CIUDAD / UBICACIÓN *</label>
+                  <input
+                    type="text"
+                    required
+                    className="input"
+                    placeholder="Ej: Santo Domingo, Rep. Dom."
+                    value={testimonialForm.author_location}
+                    onChange={(e) => setTestimonialForm(prev => ({ ...prev, author_location: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: '0.75rem', alignItems: 'end' }}>
+                <div>
+                  <label className="label" style={{ fontSize: '0.75rem', fontWeight: 800 }}>VALORACIÓN</label>
+                  <div style={{ display: 'flex', gap: '0.35rem', padding: '0.45rem 0' }}>
+                    {[1, 2, 3, 4, 5].map((starVal) => (
+                      <button
+                        key={starVal}
+                        type="button"
+                        onClick={() => setTestimonialForm(prev => ({ ...prev, rating: starVal }))}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          padding: '0.15rem'
+                        }}
+                        title={`${starVal} estrellas`}
+                      >
+                        <Star
+                          size={22}
+                          fill={starVal <= testimonialForm.rating ? '#fbbf24' : 'transparent'}
+                          color={starVal <= testimonialForm.rating ? '#fbbf24' : 'rgba(255,255,255,0.25)'}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="label" style={{ fontSize: '0.75rem', fontWeight: 800 }}>ORDEN</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    className="input"
+                    value={testimonialForm.sort_order}
+                    onChange={(e) => setTestimonialForm(prev => ({ ...prev, sort_order: Number(e.target.value) || 1 }))}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '0.35rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => {
+                    setShowTestimonialModal(false);
+                    setEditingTestimonial(null);
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={savingTestimonial || isUploadingTestimonialPhoto}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+                >
+                  {savingTestimonial && <Loader2 size={15} className="animate-spin" />}
+                  {editingTestimonial ? 'Guardar Cambios' : 'Publicar Comentario'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

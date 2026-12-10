@@ -7,6 +7,7 @@ import { BUSINESS_NICHE_PRESETS } from '../lib/businessPresets';
 import { NicheIcon } from './ui/NicheIcon';
 import { parseCoordsFromMapUrl, calculateDistanceKm, formatDistance, type GeoCoords } from '../lib/geoUtils';
 import { getBusinessHoursInfo } from '../lib/scheduleUtils';
+import { DEFAULT_PLATFORM_TESTIMONIALS, type PlatformTestimonial } from '../lib/defaultTestimonials';
 
 interface SavedBusiness {
   id: string;
@@ -223,6 +224,8 @@ export const ClientUserHub: React.FC<ClientUserHubProps> = ({ onSelectBusiness, 
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
   const [showShareModal, setShowShareModal] = useState(false);
   const [scheduleModalBusiness, setScheduleModalBusiness] = useState<SavedBusiness | null>(null);
+  const [testimonials, setTestimonials] = useState<PlatformTestimonial[]>(DEFAULT_PLATFORM_TESTIMONIALS);
+  const [showTestimonialsSection, setShowTestimonialsSection] = useState<boolean>(false);
 
   // Geolocation ("Cerca de mí") state
   const [userLocation, setUserLocation] = useState<GeoCoords | null>(null);
@@ -623,6 +626,39 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
 
   useEffect(() => {
     fetchDiscoverBusinesses();
+    const fetchTestimonials = async () => {
+      try {
+        const { data: settingRow, error: settingErr } = await supabase
+          .from('platform_settings')
+          .select('value')
+          .eq('key', 'show_testimonials')
+          .maybeSingle();
+
+        if (!settingErr && settingRow?.value && typeof (settingRow.value as any).enabled === 'boolean') {
+          const enabled = Boolean((settingRow.value as any).enabled);
+          setShowTestimonialsSection(enabled);
+          if (!enabled) return;
+        } else {
+          const localEnabled = localStorage.getItem('myturn_show_testimonials') === 'true';
+          setShowTestimonialsSection(localEnabled);
+          if (!localEnabled) return;
+        }
+
+        const { data, error } = await supabase
+          .from('platform_testimonials')
+          .select('*')
+          .eq('is_active', true)
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: false })
+          .limit(8);
+        if (!error && data && data.length > 0) {
+          setTestimonials(data as PlatformTestimonial[]);
+        }
+      } catch {
+        setShowTestimonialsSection(localStorage.getItem('myturn_show_testimonials') === 'true');
+      }
+    };
+    fetchTestimonials();
   }, []);
 
   const allBusinesses = [
@@ -1104,28 +1140,17 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
         </div>
       )}
 
-      {/* Wide Fresha-Style Marketplace Header (Hero) */}
+      {/* Wide Centered Fresha-Style Marketplace Header (Hero + Search + Categories inside) */}
       <div className="hub-hero">
-        <div style={{ position: 'relative', zIndex: 2 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '0.6rem' }}>
-            <div>
-              <h2 style={{ fontSize: 'clamp(1.38rem, 3.1vw, 2.5rem)', fontWeight: 900, margin: 0, lineHeight: 1.12, letterSpacing: '-0.03em' }}>
-                No pierdas <span style={{ color: 'var(--primary)' }}>tiempo</span> esperando.{' '}
-                <span style={{ color: 'var(--primary)', display: 'inline-block' }}>Haz fila desde tu celular.</span>
-              </h2>
-              <p style={{ fontSize: 'clamp(0.8rem, 1.2vw, 0.96rem)', color: 'var(--text-muted)', marginTop: '0.55rem', maxWidth: '620px', lineHeight: 1.45 }}>
-                Descubre negocios cerca de ti, consulta su fila en vivo y agenda tu próxima cita en segundos.
-              </p>
-            </div>
-            {!user && (
-              <button 
-                onClick={() => setShowAuth(true)}
-                className="btn btn-primary" 
-                style={{ padding: '0.55rem 1.15rem', fontSize: '0.75rem', fontWeight: 900, borderRadius: 'var(--radius-full)', flexShrink: 0 }}
-              >
-                ENTRAR
-              </button>
-            )}
+        <div style={{ position: 'relative', zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          <div style={{ maxWidth: '760px', margin: '0 auto', textAlign: 'center' }}>
+            <h2 style={{ fontSize: 'clamp(1.42rem, 3.2vw, 2.55rem)', fontWeight: 900, margin: 0, lineHeight: 1.12, letterSpacing: '-0.03em' }}>
+              No pierdas <span style={{ color: 'var(--primary)' }}>tiempo</span> esperando.{' '}
+              <span style={{ color: 'var(--primary)', display: 'inline-block' }}>Haz fila desde tu celular.</span>
+            </h2>
+            <p style={{ fontSize: 'clamp(0.82rem, 1.2vw, 0.98rem)', color: 'var(--text-muted)', margin: '0.6rem auto 0', maxWidth: '580px', lineHeight: 1.48 }}>
+              Descubre negocios cerca de ti, consulta su fila en vivo y agenda tu próxima cita en segundos.
+            </p>
           </div>
 
           <div className="hub-hero-search-row">
@@ -1136,21 +1161,21 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Busca por nombre, servicio, sector o ciudad..." 
-                style={{ width: '100%', padding: '1.1rem 1rem 1.1rem 3rem', borderRadius: '16px', background: 'rgba(15,15,19,0.92)', border: '1px solid rgba(255,255,255,0.12)', color: 'var(--text)', boxShadow: '0 10px 25px -10px rgba(0,0,0,0.6)', fontSize: '0.92rem' }}
+                style={{ width: '100%', padding: '1.1rem 1rem 1.1rem 3rem', borderRadius: '16px', background: 'rgba(15,15,19,0.92)', border: '1px solid rgba(255,255,255,0.14)', color: 'var(--text)', boxShadow: '0 10px 25px -10px rgba(0,0,0,0.6)', fontSize: '0.92rem' }}
               />
             </div>
             <button 
               onClick={startScan}
               title="Escanear código QR del negocio"
               className="btn btn-outline" 
-              style={{ width: '56px', height: '56px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '16px', background: 'rgba(15,15,19,0.92)', border: '1px solid rgba(255,255,255,0.12)', flexShrink: 0 }}
+              style={{ width: '56px', height: '56px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '16px', background: 'rgba(15,15,19,0.92)', border: '1px solid rgba(255,255,255,0.14)', flexShrink: 0 }}
             >
               <QrCode size={22} />
             </button>
           </div>
 
-          {/* Geolocation Bar: "Cerca de mí" + Radius Filter */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
+          {/* Centered Geolocation Bar: "Cerca de mí" + Radius Filter */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
             <button
               type="button"
               onClick={() => {
@@ -1186,7 +1211,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
             </button>
 
             {userLocation && (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap', justifyContent: 'center' }}>
                 {([5, 15, 30, null] as const).map((rad) => {
                   const active = maxRadiusKm === rad;
                   return (
@@ -1218,68 +1243,12 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
               </span>
             )}
           </div>
-        </div>
-      </div>
 
-      {/* Always-Visible Centered Category Icons (6 Landing Business Groups + Todas) */}
-      <div className="hub-categories-bar">
-        <button
-          type="button"
-          onClick={() => setSelectedCategory('Todas')}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.35rem',
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            padding: '0.15rem',
-            width: '68px'
-          }}
-        >
-          <div
-            style={{
-              width: '46px',
-              height: '46px',
-              borderRadius: '14px',
-              background: selectedCategory === 'Todas' ? 'var(--primary)' : 'var(--surface)',
-              border:
-                selectedCategory === 'Todas'
-                  ? '1.5px solid var(--primary)'
-                  : '1px solid var(--border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow:
-                selectedCategory === 'Todas'
-                  ? '0 6px 18px rgba(245,158,11,0.32)'
-                  : 'var(--shadow-flat)',
-              transition: 'all 0.2s ease'
-            }}
-          >
-            <LayoutGrid size={19} color={selectedCategory === 'Todas' ? '#09090b' : 'var(--text-muted)'} />
-          </div>
-          <span
-            style={{
-              fontSize: '0.64rem',
-              fontWeight: 800,
-              color: selectedCategory === 'Todas' ? 'var(--primary)' : 'var(--text-muted)',
-              textAlign: 'center',
-              lineHeight: 1.15
-            }}
-          >
-            Todas
-          </span>
-        </button>
-
-        {BUSINESS_NICHE_PRESETS.map((niche) => {
-          const isActive = selectedCategory === niche.id;
-          return (
+          {/* Centered Category Icons inside the Hero Box */}
+          <div className="hub-categories-bar">
             <button
-              key={niche.id}
               type="button"
-              onClick={() => setSelectedCategory(isActive ? 'Todas' : niche.id)}
+              onClick={() => setSelectedCategory('Todas')}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -1297,37 +1266,93 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
                   width: '46px',
                   height: '46px',
                   borderRadius: '14px',
-                  background: isActive ? 'var(--primary)' : 'var(--surface)',
-                  border: isActive ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                  background: selectedCategory === 'Todas' ? 'var(--primary)' : 'rgba(9,9,11,0.68)',
+                  border:
+                    selectedCategory === 'Todas'
+                      ? '1.5px solid var(--primary)'
+                      : '1px solid rgba(255,255,255,0.12)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  boxShadow: isActive
-                    ? '0 6px 18px rgba(245,158,11,0.32)'
-                    : 'var(--shadow-flat)',
+                  boxShadow:
+                    selectedCategory === 'Todas'
+                      ? '0 6px 18px rgba(245,158,11,0.32)'
+                      : 'var(--shadow-flat)',
                   transition: 'all 0.2s ease'
                 }}
               >
-                <NicheIcon
-                  name={niche.icon}
-                  size={19}
-                  color={isActive ? '#09090b' : '#fbbf24'}
-                />
+                <LayoutGrid size={19} color={selectedCategory === 'Todas' ? '#09090b' : 'var(--text-muted)'} />
               </div>
               <span
                 style={{
                   fontSize: '0.64rem',
                   fontWeight: 800,
-                  color: isActive ? 'var(--primary)' : 'var(--text-muted)',
+                  color: selectedCategory === 'Todas' ? 'var(--primary)' : 'var(--text-muted)',
                   textAlign: 'center',
                   lineHeight: 1.15
                 }}
               >
-                {niche.shortLabel}
+                Todas
               </span>
             </button>
-          );
-        })}
+
+            {BUSINESS_NICHE_PRESETS.map((niche) => {
+              const isActive = selectedCategory === niche.id;
+              return (
+                <button
+                  key={niche.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(isActive ? 'Todas' : niche.id)}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '0.15rem',
+                    width: '68px'
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '46px',
+                      height: '46px',
+                      borderRadius: '14px',
+                      background: isActive ? 'var(--primary)' : 'rgba(9,9,11,0.68)',
+                      border: isActive ? '1.5px solid var(--primary)' : '1px solid rgba(255,255,255,0.12)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      boxShadow: isActive
+                        ? '0 6px 18px rgba(245,158,11,0.32)'
+                        : 'var(--shadow-flat)',
+                      transition: 'all 0.2s ease'
+                    }}
+                  >
+                    <NicheIcon
+                      name={niche.icon}
+                      size={19}
+                      color={isActive ? '#09090b' : '#fbbf24'}
+                    />
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '0.64rem',
+                      fontWeight: 800,
+                      color: isActive ? 'var(--primary)' : 'var(--text-muted)',
+                      textAlign: 'center',
+                      lineHeight: 1.15
+                    }}
+                  >
+                    {niche.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* ====================================================================
@@ -1350,23 +1375,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
             </BusinessCarouselRow>
           )}
 
-          {/* 2. Newest Businesses Horizontal Strip */}
-          {newestBusinesses.length > 0 && (
-            <BusinessCarouselRow
-              title="Nuevos en Mi Turno"
-              icon={<Sparkles size={18} color="#34d399" />}
-              count={newestBusinesses.length}
-              badgeText="Recién llegados"
-            >
-              {newestBusinesses.map((biz) => (
-                <div key={"new-" + biz.realId} className="hub-carousel-item">
-                  {renderBusinessCard(biz, { showNewTag: true })}
-                </div>
-              ))}
-            </BusinessCarouselRow>
-          )}
-
-          {/* 3. Featured / Sponsored Strip */}
+          {/* 2. Featured / Sponsored Strip */}
           {featuredBusinesses.length > 0 && (
             <BusinessCarouselRow
               title="Destacados"
@@ -1377,6 +1386,22 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
               {featuredBusinesses.map((biz) => (
                 <div key={"featured-" + biz.realId} className="hub-carousel-item">
                   {renderBusinessCard(biz)}
+                </div>
+              ))}
+            </BusinessCarouselRow>
+          )}
+
+          {/* 3. Newest Businesses Horizontal Strip */}
+          {newestBusinesses.length > 0 && (
+            <BusinessCarouselRow
+              title="Nuevos en Mi Turno"
+              icon={<Sparkles size={18} color="#34d399" />}
+              count={newestBusinesses.length}
+              badgeText="Recién llegados"
+            >
+              {newestBusinesses.map((biz) => (
+                <div key={"new-" + biz.realId} className="hub-carousel-item">
+                  {renderBusinessCard(biz, { showNewTag: true })}
                 </div>
               ))}
             </BusinessCarouselRow>
@@ -1536,48 +1561,51 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
             gap: '0.85rem'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.9rem' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <h4
-                style={{
-                  fontSize: '1.05rem',
-                  fontWeight: 900,
-                  margin: '0 0 0.25rem 0',
-                  color: '#ffffff',
-                  lineHeight: 1.22,
-                  textShadow: '0 2px 12px rgba(0,0,0,0.65)'
-                }}
-              >
-                Recomienda <span style={{ color: '#fbbf24' }}>Mi Turno</span> a esos negocios donde tienes que esperar...
-              </h4>
-              <p style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.82)', margin: 0, fontWeight: 600, lineHeight: 1.4 }}>
-                y olvídate de hacer fila.
-              </p>
-            </div>
+          <div>
+            <h4
+              style={{
+                fontSize: '1.08rem',
+                fontWeight: 900,
+                margin: '0 0 0.25rem 0',
+                color: '#ffffff',
+                lineHeight: 1.22,
+                textShadow: '0 2px 12px rgba(0,0,0,0.65)'
+              }}
+            >
+              Recomienda <span style={{ color: '#fbbf24' }}>Mi Turno</span> a esos negocios donde tienes que esperar...
+            </h4>
+            <p style={{ fontSize: '0.82rem', color: 'rgba(255,255,255,0.82)', margin: 0, fontWeight: 600, lineHeight: 1.4 }}>
+              y olvídate de hacer fila.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={handleShare}
               title="Compartir Mi Turno"
               style={{
                 background: 'var(--primary)',
-                padding: '0.72rem',
-                borderRadius: '12px',
+                padding: '0.52rem 1rem',
+                borderRadius: '999px',
                 border: 'none',
                 color: '#09090b',
+                fontWeight: 900,
+                fontSize: '0.78rem',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                gap: '0.4rem',
                 cursor: 'pointer',
                 flexShrink: 0,
                 boxShadow: '0 6px 18px rgba(245, 158, 11, 0.35)'
               }}
             >
-              <Share2 size={20} strokeWidth={2.75} />
+              <Share2 size={15} strokeWidth={2.75} />
+              Compartir
             </button>
-          </div>
 
-          {onOpenBusinessLanding && (
-            <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
+            {onOpenBusinessLanding && (
               <button
                 type="button"
                 onClick={onOpenBusinessLanding}
@@ -1586,10 +1614,10 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
                   backdropFilter: 'blur(8px)',
                   border: '1px solid rgba(245, 158, 11, 0.45)',
                   color: '#fbbf24',
-                  padding: '0.45rem 0.9rem',
+                  padding: '0.5rem 0.95rem',
                   borderRadius: '999px',
                   fontWeight: 800,
-                  fontSize: '0.76rem',
+                  fontSize: '0.78rem',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.35rem',
@@ -1598,10 +1626,148 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
               >
                 Conocer más <ArrowRight size={14} />
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </section>
+
+      {/* Compact User & Business Testimonials (República Dominicana) */}
+      {showTestimonialsSection && testimonials.length > 0 && (
+        <section style={{ marginTop: '0.25rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', padding: '0 0.15rem' }}>
+            <h3 style={{ fontSize: 'clamp(0.98rem, 1.5vw, 1.15rem)', fontWeight: 900, color: '#ffffff', margin: 0, letterSpacing: '-0.01em' }}>
+              Lo que opinan en República Dominicana
+            </h3>
+            <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#a1a1aa', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <Star size={12} fill="#fbbf24" color="#fbbf24" /> 5.0
+            </span>
+          </div>
+
+          <div className="hub-testimonials-grid">
+            {testimonials.slice(0, 4).map((t) => {
+              const ratingCount = Math.min(5, Math.max(1, Number(t.rating) || 5));
+              const initials = (t.author_name || 'MT')
+                .trim()
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((p) => p[0]?.toUpperCase() || '')
+                .join('');
+
+              return (
+                <article key={t.id} className="hub-testimonial-card">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.18rem' }} aria-label={`${ratingCount} de 5 estrellas`}>
+                    {Array.from({ length: 5 }).map((_, idx) => (
+                      <Star
+                        key={idx}
+                        size={12}
+                        fill={idx < ratingCount ? '#fbbf24' : 'transparent'}
+                        color={idx < ratingCount ? '#fbbf24' : 'rgba(255,255,255,0.2)'}
+                      />
+                    ))}
+                  </div>
+
+                  <h4
+                    style={{
+                      fontSize: '0.86rem',
+                      fontWeight: 800,
+                      color: '#ffffff',
+                      margin: 0,
+                      lineHeight: 1.25
+                    }}
+                  >
+                    {t.title}
+                  </h4>
+
+                  <p
+                    style={{
+                      fontSize: '0.76rem',
+                      color: '#a1a1aa',
+                      margin: 0,
+                      lineHeight: 1.45,
+                      display: '-webkit-box',
+                      WebkitLineClamp: 4,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden'
+                    }}
+                  >
+                    {t.comment}
+                  </p>
+
+                  <div
+                    style={{
+                      marginTop: 'auto',
+                      paddingTop: '0.5rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.55rem'
+                    }}
+                  >
+                    {t.author_photo_url ? (
+                      <img
+                        src={t.author_photo_url}
+                        alt={t.author_name}
+                        loading="lazy"
+                        style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '999px',
+                          objectFit: 'cover',
+                          border: '1px solid rgba(255,255,255,0.16)',
+                          flexShrink: 0
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '999px',
+                          background: 'rgba(245,158,11,0.16)',
+                          border: '1px solid rgba(245,158,11,0.35)',
+                          color: '#fbbf24',
+                          fontSize: '0.7rem',
+                          fontWeight: 900,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0
+                        }}
+                      >
+                        {initials}
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: '0.77rem',
+                          fontWeight: 800,
+                          color: '#f4f4f5',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis'
+                        }}
+                      >
+                        {t.author_name}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '0.67rem',
+                          color: '#71717a',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis'
+                        }}
+                      >
+                        {t.author_location}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* QR Scanning Modal */}
       {isScanning && (

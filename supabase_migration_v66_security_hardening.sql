@@ -6,6 +6,19 @@
 -- ==============================================================================
 
 -- ==============================================================================
+-- 0. ENSURE REQUIRED COLUMNS EXIST (IDEMPOTENT SAFETY GUARD)
+-- ==============================================================================
+ALTER TABLE public.tenants
+  ADD COLUMN IF NOT EXISTS owner TEXT,
+  ADD COLUMN IF NOT EXISTS owner_email TEXT,
+  ADD COLUMN IF NOT EXISTS owner_phone TEXT,
+  ADD COLUMN IF NOT EXISTS claim_token TEXT,
+  ADD COLUMN IF NOT EXISTS is_featured BOOLEAN DEFAULT false,
+  ADD COLUMN IF NOT EXISTS featured_badge TEXT DEFAULT 'DESTACADO',
+  ADD COLUMN IF NOT EXISTS show_global_ads BOOLEAN DEFAULT true,
+  ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
+
+-- ==============================================================================
 -- 1. HARDENED IDENTITY & AUTHORIZATION HELPERS
 -- ==============================================================================
 
@@ -301,7 +314,9 @@ CREATE TRIGGER trg_vault_new_tenant_claim_token
 
 -- Harden public.tenants RLS policies
 DROP POLICY IF EXISTS "Allow tenant creation" ON public.tenants;
+DROP POLICY IF EXISTS "Authenticated create tenant" ON public.tenants;
 DROP POLICY IF EXISTS "Owners update own tenant" ON public.tenants;
+DROP POLICY IF EXISTS "Owners and superadmin update tenant" ON public.tenants;
 DROP POLICY IF EXISTS "Allow updates for owners and admins" ON public.tenants;
 DROP POLICY IF EXISTS "Allow public lookup by claim token" ON public.tenants;
 
@@ -841,6 +856,8 @@ CREATE POLICY "Owners and admins manage staff"
 
 -- 6G. appointments (public queue read + insert kept for clients; UPDATE/DELETE strictly scoped)
 DROP POLICY IF EXISTS "Owners and clients manage appointments" ON public.appointments;
+DROP POLICY IF EXISTS "Owners and clients update appointments" ON public.appointments;
+DROP POLICY IF EXISTS "Owners and clients delete appointments" ON public.appointments;
 DROP POLICY IF EXISTS "Appointments isolation" ON public.appointments;
 
 CREATE POLICY "Owners and clients update appointments"
@@ -901,6 +918,7 @@ CREATE POLICY "Owners manage reviews"
   WITH CHECK (public.is_tenant_member(tenant_id));
 
 DROP POLICY IF EXISTS "Owners manage messages" ON public.messages;
+DROP POLICY IF EXISTS "Owners delete messages" ON public.messages;
 DROP POLICY IF EXISTS "Allow owners manage messages" ON public.messages;
 CREATE POLICY "Owners manage messages"
   ON public.messages
@@ -936,6 +954,12 @@ DROP POLICY IF EXISTS "Users can update their own logos" ON storage.objects;
 DROP POLICY IF EXISTS "Authenticated upload staff avatars" ON storage.objects;
 DROP POLICY IF EXISTS "Authenticated update staff avatars" ON storage.objects;
 DROP POLICY IF EXISTS "Authenticated delete staff avatars" ON storage.objects;
+DROP POLICY IF EXISTS "Tenant members upload own logos" ON storage.objects;
+DROP POLICY IF EXISTS "Tenant members update own logos" ON storage.objects;
+DROP POLICY IF EXISTS "Tenant members delete own logos" ON storage.objects;
+DROP POLICY IF EXISTS "Tenant members upload own staff avatars" ON storage.objects;
+DROP POLICY IF EXISTS "Tenant members update own staff avatars" ON storage.objects;
+DROP POLICY IF EXISTS "Tenant members delete own staff avatars" ON storage.objects;
 
 CREATE POLICY "Tenant members upload own logos"
   ON storage.objects
