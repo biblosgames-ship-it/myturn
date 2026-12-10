@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ChevronLeft, Star, Clock, MapPin, Calendar, Bell, ArrowRight, Share2, History, MessageSquare, Award, CheckCircle, CheckCircle2, LayoutGrid, X, Plus, Send, Link2Off, Scissors, Heart, Activity, Coffee, Car, Smartphone, Zap, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Loader2, ExternalLink, Megaphone } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Star, Clock, MapPin, Calendar, Bell, ArrowRight, Share2, History, MessageSquare, Award, CheckCircle, CheckCircle2, LayoutGrid, X, Plus, Send, Link2Off, Scissors, Heart, Activity, Coffee, Car, Smartphone, Zap, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Loader2, ExternalLink, Megaphone } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
@@ -1177,33 +1177,41 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         </div>
       </div>
 
-      {/* Header Profile */}
+      {/* Header Profile — Minimalist & Elegant */}
       <div
         className="card"
+        onClick={() => setShowScheduleModal(true)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setShowScheduleModal(true);
+          }
+        }}
+        title="Ver horarios del negocio"
         style={{
           position: 'relative',
           overflow: 'hidden',
-          padding: isSmallScreen
-            ? (business?.coverUrl ? '1.35rem 1rem 1.2rem' : '1.1rem 1rem')
-            : (business?.coverUrl ? '2rem 1.65rem 1.65rem' : '1.5rem'),
-          minHeight: business?.coverUrl ? (isSmallScreen ? '170px' : '210px') : undefined,
-          display: 'flex',
-          alignItems: 'flex-end',
-          background: business?.coverUrl
-            ? '#09090b'
-            : `radial-gradient(circle at top right, ${(business?.color || '#f59e0b')}36 0%, #141418 70%)`,
-          border: '1px solid rgba(255,255,255,0.12)'
+          borderRadius: '20px',
+          padding: isSmallScreen ? '1rem 1rem' : '1.25rem 1.4rem',
+          background: '#16151a',
+          border: '1px solid rgba(255,255,255,0.09)',
+          cursor: 'pointer',
+          boxShadow: '0 12px 28px -18px rgba(0,0,0,0.85)'
         }}
       >
-        {/* Full-Bleed Business Cover Photo (matches directory card look) */}
+        {/* Soft Cover Photo Fading from Right (crisp dark left side for text) */}
         {business?.coverUrl ? (
           <img
             src={business.coverUrl}
             alt={business.name}
             style={{
               position: 'absolute',
-              inset: 0,
-              width: '100%',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              width: '62%',
               height: '100%',
               objectFit: 'cover'
             }}
@@ -1215,192 +1223,294 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             aria-hidden="true"
             style={{
               position: 'absolute',
-              inset: '-10%',
-              width: '120%',
+              top: '-10%',
+              right: '-6%',
+              width: '65%',
               height: '120%',
               objectFit: 'cover',
-              opacity: 0.22,
-              filter: 'blur(16px)'
+              opacity: 0.24,
+              filter: 'blur(18px)'
             }}
           />
         ) : null}
 
-        {/* Dark Gradient Overlay for Crisp Readability */}
+        {/* Smooth Horizontal Dark Mask Overlay */}
         <div
           aria-hidden="true"
           style={{
             position: 'absolute',
             inset: 0,
             background: business?.coverUrl
-              ? 'linear-gradient(180deg, rgba(9,9,11,0.22) 0%, rgba(9,9,11,0.58) 48%, rgba(9,9,11,0.94) 100%)'
-              : 'linear-gradient(180deg, rgba(9,9,11,0.22) 0%, rgba(9,9,11,0.55) 55%, rgba(9,9,11,0.92) 100%)'
+              ? 'linear-gradient(90deg, #16151a 0%, #16151a 38%, rgba(22,21,26,0.78) 56%, rgba(22,21,26,0.28) 84%, rgba(22,21,26,0.45) 100%)'
+              : `linear-gradient(90deg, #16151a 0%, #16151a 48%, ${(business?.color || '#f59e0b')}22 100%)`
           }}
         />
 
-        <div style={{ position: 'relative', zIndex: 2, width: '100%', display: 'flex', gap: isSmallScreen ? '0.85rem' : '1.25rem', alignItems: 'center' }}>
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-            <img 
-              src={business?.logo} 
-              alt={business?.name} 
+        <div style={{ position: 'relative', zIndex: 2, width: '100%', display: 'flex', gap: isSmallScreen ? '0.9rem' : '1.15rem', alignItems: 'center' }}>
+          {/* Circular Business Logo */}
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <img
+              src={business?.logo}
+              alt={business?.name}
               style={{
-                width: isSmallScreen ? '64px' : '84px',
-                height: isSmallScreen ? '64px' : '84px',
-                borderRadius: 'var(--radius-lg)',
+                width: isSmallScreen ? '62px' : '74px',
+                height: isSmallScreen ? '62px' : '74px',
+                borderRadius: '50%',
                 objectFit: 'cover',
-                border: '2px solid rgba(255,255,255,0.22)',
-                boxShadow: '0 8px 22px rgba(0,0,0,0.48)',
-                background: '#09090b'
-              }} 
+                border: '2px solid rgba(255,255,255,0.16)',
+                boxShadow: '0 6px 18px rgba(0,0,0,0.45)',
+                background: '#09090b',
+                display: 'block'
+              }}
             />
             {business?.professionalPhoto && (
-              <div style={{ 
-                position: 'absolute', 
-                bottom: '-10px', 
-                right: '-10px', 
-                width: isSmallScreen ? '36px' : '44px', 
-                height: isSmallScreen ? '36px' : '44px', 
-                borderRadius: '50%', 
-                border: '2.5px solid #09090b', 
-                overflow: 'hidden',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
-                background: '#09090b'
-              }}>
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: '-2px',
+                  right: '-2px',
+                  width: '24px',
+                  height: '24px',
+                  borderRadius: '50%',
+                  border: '2px solid #16151a',
+                  overflow: 'hidden',
+                  background: '#09090b'
+                }}
+              >
                 <img src={business.professionalPhoto} alt="Pro" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               </div>
             )}
-            {!business?.professionalPhoto && (
-              <div style={{ position: 'absolute', bottom: '-6px', right: '-6px', background: 'var(--primary)', color: 'black', padding: '4px', borderRadius: '50%', border: '2px solid #09090b' }}>
-                <Award size={14} />
-              </div>
-            )}
           </div>
+
+          {/* 3 Clean Lines */}
           <div style={{ minWidth: 0, flex: 1 }}>
-            <h2 style={{ 
-              fontSize: '1.5rem', 
-              fontWeight: 900, 
-              letterSpacing: '-0.5px', 
-              margin: 0,
-              color: '#ffffff',
-              textShadow: '0 2px 12px rgba(0,0,0,0.65)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis'
-            }} title={business?.name}>
-              {business?.name} <Sparkles size={isSmallScreen ? 16 : 20} style={{ display: 'inline', color: 'var(--primary)', marginBottom: '4px' }} />
+            <h2
+              style={{
+                fontSize: isSmallScreen ? '1.12rem' : '1.3rem',
+                fontWeight: 800,
+                letterSpacing: '-0.02em',
+                margin: 0,
+                color: '#ffffff',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                textShadow: '0 1px 10px rgba(0,0,0,0.55)'
+              }}
+              title={business?.name}
+            >
+              {business?.name}
             </h2>
-            <div style={{ color: 'var(--primary)', fontSize: '0.875rem', fontWeight: 800, marginTop: '0.2rem', textTransform: 'uppercase', textShadow: '0 1px 8px rgba(0,0,0,0.65)' }}>
-              {business?.professional}
-            </div>
-            <p style={{ fontSize: '0.76rem', color: 'rgba(255,255,255,0.8)', fontWeight: 600, margin: '0.1rem 0 0', textShadow: '0 1px 6px rgba(0,0,0,0.6)' }}>
-              {business?.title}
+
+            <p
+              style={{
+                fontSize: '0.82rem',
+                color: 'rgba(255,255,255,0.7)',
+                fontWeight: 500,
+                margin: '0.18rem 0 0',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis'
+              }}
+            >
+              {business?.title || business?.professional}
             </p>
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem', marginTop: '0.55rem' }}>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                marginTop: '0.42rem',
+                fontSize: '0.78rem',
+                flexWrap: 'wrap'
+              }}
+            >
               <span
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.3rem',
-                  padding: '0.22rem 0.6rem',
-                  borderRadius: '999px',
-                  fontSize: '0.7rem',
-                  fontWeight: 800,
-                  background: 'rgba(9,9,11,0.72)',
-                  backdropFilter: 'blur(8px)',
+                  gap: '0.35rem',
                   color: businessHoursInfo.textColor,
-                  border: `1px solid ${businessHoursInfo.borderColor}`
+                  fontWeight: 700
                 }}
               >
-                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: businessHoursInfo.dotColor, boxShadow: `0 0 6px ${businessHoursInfo.dotColor}` }} />
+                <span
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    background: businessHoursInfo.dotColor,
+                    boxShadow: `0 0 8px ${businessHoursInfo.dotColor}`
+                  }}
+                />
                 {businessHoursInfo.label}
               </span>
-              <button
-                type="button"
-                onClick={() => setShowScheduleModal(true)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.3rem',
-                  padding: '0.22rem 0.65rem',
-                  borderRadius: '999px',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  background: 'rgba(9,9,11,0.72)',
-                  backdropFilter: 'blur(8px)',
-                  color: '#f4f4f5',
-                  border: '1px solid rgba(255,255,255,0.16)',
-                  cursor: 'pointer'
-                }}
-              >
-                <Clock size={11} color="var(--primary)" />
-                <span>{businessHoursInfo.todayLabel}</span>
-                <span style={{ color: 'var(--primary)', fontWeight: 800 }}>• Horarios</span>
-              </button>
-            </div>
-            {business?.showReviews && (
-              <div 
-                style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginTop: '0.8rem' }}
-              >
-                <div 
-                  onClick={() => document.getElementById('testimonios-section')?.scrollIntoView({ behavior: 'smooth' })}
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: 'rgba(255,255,255,0.78)', fontSize: '0.8rem', cursor: 'pointer' }}
+
+              <span style={{ color: 'rgba(255,255,255,0.22)' }}>|</span>
+
+              {business?.showReviews ? (
+                <span
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    document.getElementById('testimonios-section')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.28rem',
+                    color: 'rgba(255,255,255,0.72)',
+                    cursor: 'pointer'
+                  }}
                 >
-                  <Star size={12} color="#f59e0b" fill="#f59e0b" />
-                  <span style={{ color: '#ffffff', fontWeight: 800 }}>
-                    {approvedReviews.length > 0 
+                  <Star size={12} color="var(--primary)" fill="var(--primary)" />
+                  <strong style={{ color: '#ffffff', fontWeight: 800 }}>
+                    {approvedReviews.length > 0
                       ? (approvedReviews.reduce((acc, r) => acc + r.rating, 0) / approvedReviews.length).toFixed(1)
-                      : (business?.rating || 5.0)}
-                  </span>
-                  <span style={{ fontWeight: 600 }}>
+                      : Number(business?.rating || 5.0).toFixed(1)}
+                  </strong>
+                  <span style={{ fontSize: '0.74rem' }}>
                     ({approvedReviews.length} {approvedReviews.length === 1 ? 'reseña' : 'reseñas'})
                   </span>
-                </div>
-                <button 
-                  onClick={() => setShowReviewModal(true)}
-                  style={{ background: 'none', border: 'none', color: '#d4d4d8', fontSize: '0.75rem', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0 }}
-                >
-                  Dejar opinión
-                </button>
-              </div>
-            )}
+                </span>
+              ) : (
+                <span style={{ color: 'rgba(255,255,255,0.68)', fontWeight: 600, fontSize: '0.74rem' }}>
+                  {businessHoursInfo.todayLabel}
+                </span>
+              )}
+            </div>
           </div>
+
+          {/* Subtle Right Chevron to View Schedule */}
+          <ChevronRight size={18} color="rgba(255,255,255,0.72)" style={{ flexShrink: 0 }} />
         </div>
       </div>
 
       {/* Booking Status / Smart Timer */}
       {hasAppointment ? (
-        <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
           {isGlobalPaused && (
             <div className="card animate-pulse" style={{ background: 'rgba(239,68,68,0.1)', borderColor: '#ef4444', padding: isSmallScreen ? '0.75rem' : '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <div className="pulse-danger" style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#ef4444', flexShrink: 0 }} />
               <p style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ef4444', margin: 0, lineHeight: 1.2 }}>EL PROFESIONAL HIZO UNA PAUSA Y REINICIA EN BREVE</p>
             </div>
           )}
-          <div className="card" style={{ background: 'rgba(16,185,129,0.05)', borderColor: 'var(--success)', padding: isSmallScreen ? '0.75rem' : '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <CheckCircle2 color="var(--success)" size={20} />
-            <p style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--success)', margin: 0 }}>
-              {(() => {
-                const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-                const apt = queueItems.find(q => q.id === myId);
-                const localToday = getLocalDateStr();
-                const isToday = apt?.date_time ? getLocalDateStr(new Date(apt.date_time)) === localToday : false;
-                if (apt?.active) {
-                  return '✂️ ¡Tu turno está en proceso de atención en este momento!';
+
+          {/* Minimalist "TU PRÓXIMA CITA" Card */}
+          {(() => {
+            const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
+            const apt = queueItems.find(q => q.id === myId);
+            const aptDate = apt?.date_time ? new Date(apt.date_time) : new Date();
+            const isValidDate = !isNaN(aptDate.getTime());
+            const dayNum = isValidDate ? aptDate.getDate() : '';
+            const rawMonth = isValidDate ? aptDate.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '') : '';
+            const shortMonth = rawMonth ? rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1) + '.' : '';
+            const rawWeekday = isValidDate ? aptDate.toLocaleDateString('es-ES', { weekday: 'long' }) : '';
+            const weekdayLabel = rawWeekday ? rawWeekday.charAt(0).toUpperCase() + rawWeekday.slice(1) : 'Hoy';
+
+            const formatTime12h = (rawTime?: string, d?: Date) => {
+              let h = d && !isNaN(d.getTime()) ? d.getHours() : 8;
+              let m = d && !isNaN(d.getTime()) ? d.getMinutes() : 0;
+              if (rawTime && rawTime.includes(':')) {
+                const [hh, mm] = rawTime.split(':').map(Number);
+                if (!isNaN(hh) && !isNaN(mm)) {
+                  h = hh;
+                  m = mm;
                 }
-                if (isToday) {
-                  return `¡Tienes un turno activo para hoy a las ${apt?.time || '...'}!`;
-                } else if (apt?.date_time) {
-                  const dateStr = new Date(apt.date_time).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
-                  return `Tienes una cita programada para el ${dateStr} a las ${apt.time}.`;
-                }
-                return '¡Tienes un turno activo!';
-              })()}
-            </p>
-          </div>
-          <div style={{ textAlign: 'center', padding: '0 1rem', marginTop: '0.5rem', marginBottom: '-0.5rem' }}>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, lineHeight: '1.4', margin: 0 }}>
-              <span style={{ color: 'var(--primary)' }}>⚠️ Nota:</span> El reloj se sincroniza en tiempo real con tu turno agendado. Llega unos minutos antes a tu cita.
-            </p>
-          </div>
+              }
+              const suffix = h >= 12 ? 'p. m.' : 'a. m.';
+              const hour12 = h % 12 === 0 ? 12 : h % 12;
+              return `${hour12}:${String(m).padStart(2, '0')} ${suffix}`;
+            };
+
+            const timeDisplay = formatTime12h(apt?.time, aptDate);
+            const isInService = Boolean(apt?.active);
+
+            return (
+              <div style={{ position: 'relative', paddingTop: '0.85rem' }}>
+                {/* Centered Floating Pill */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    zIndex: 3,
+                    background: isInService ? '#10b981' : 'var(--primary)',
+                    color: '#09090b',
+                    padding: '0.32rem 1.05rem',
+                    borderRadius: '999px',
+                    fontSize: '0.74rem',
+                    fontWeight: 900,
+                    letterSpacing: '0.04em',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    whiteSpace: 'nowrap',
+                    boxShadow: '0 6px 18px rgba(0,0,0,0.45)'
+                  }}
+                >
+                  <Calendar size={13} strokeWidth={2.5} />
+                  {isInService ? 'EN ATENCIÓN AHORA' : 'TU PRÓXIMA CITA'}
+                </div>
+
+                {/* Card Body */}
+                <div
+                  className="card"
+                  style={{
+                    borderRadius: '20px',
+                    padding: '1.65rem 1.15rem 1.15rem',
+                    background: 'linear-gradient(180deg, rgba(28,27,34,0.96) 0%, rgba(18,17,23,0.99) 100%)',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    boxShadow: '0 14px 32px -18px rgba(0,0,0,0.85)'
+                  }}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1px 1fr', alignItems: 'center', gap: '0.5rem', textAlign: 'center' }}>
+                    {/* Date Column */}
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.2rem' }}>
+                      <Calendar size={17} color="var(--primary)" style={{ marginBottom: '0.15rem' }} />
+                      <span style={{ fontSize: '1.28rem', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>
+                        {dayNum} {shortMonth}
+                      </span>
+                      <span style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.6)', fontWeight: 500 }}>
+                        {weekdayLabel}
+                      </span>
+                    </div>
+
+                    {/* Vertical Hairline Divider */}
+                    <div style={{ width: '1px', height: '54px', background: 'rgba(255,255,255,0.14)' }} />
+
+                    {/* Time Column */}
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.25rem' }}>
+                      <Clock size={17} color="var(--primary)" style={{ marginBottom: '0.15rem' }} />
+                      <span style={{ fontSize: '1.28rem', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>
+                        {timeDisplay}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Confirmation Pill */}
+                  <div
+                    style={{
+                      marginTop: '1.1rem',
+                      padding: '0.58rem 1rem',
+                      borderRadius: '999px',
+                      border: '1px solid rgba(16,185,129,0.55)',
+                      background: 'rgba(16,185,129,0.08)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.48rem'
+                    }}
+                  >
+                    <CheckCircle2 size={17} color="#34d399" />
+                    <span style={{ fontSize: '0.86rem', fontWeight: 700, color: '#34d399' }}>
+                      {isInService ? 'Servicio en curso' : 'Reserva confirmada'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           <SmartTimer 
             targetDateTime={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);

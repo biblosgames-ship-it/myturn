@@ -1636,7 +1636,7 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
         <section style={{ marginTop: '0.25rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', padding: '0 0.15rem' }}>
             <h3 style={{ fontSize: 'clamp(0.98rem, 1.5vw, 1.15rem)', fontWeight: 900, color: '#ffffff', margin: 0, letterSpacing: '-0.01em' }}>
-              Lo que opinan en República Dominicana
+              Lo que opinan nuestros usuarios
             </h3>
             <span style={{ fontSize: '0.7rem', fontWeight: 700, color: '#a1a1aa', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
               <Star size={12} fill="#fbbf24" color="#fbbf24" /> 5.0
