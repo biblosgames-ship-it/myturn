@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 interface Service {
@@ -38,6 +38,7 @@ export const BookingFlow: React.FC<{
   const [selectedPro, setSelectedPro] = useState<{id: string, name: string} | null>(null);
   const [selectedDate, setSelectedDate] = useState(getTodayStr());
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [timePreference, setTimePreference] = useState<'exact' | 'flexible'>('flexible');
   const [clientName, setClientName] = useState('');
   const [dayAppointments, setDayAppointments] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -237,9 +238,18 @@ export const BookingFlow: React.FC<{
     prefillUser();
   }, []);
 
+  const formatDisplayTime12h = (rawTime?: string | null) => {
+    if (!rawTime || !rawTime.includes(':')) return rawTime || '';
+    const [hh, mm] = rawTime.split(':').map(Number);
+    if (isNaN(hh) || isNaN(mm)) return rawTime;
+    const suffix = hh >= 12 ? 'p. m.' : 'a. m.';
+    const h12 = hh % 12 === 0 ? 12 : hh % 12;
+    return `${h12}:${String(mm).padStart(2, '0')} ${suffix}`;
+  };
+
   const handleConfirm = async () => {
     console.log("INTENTO DE CONFIRMACIÓN - Step:", step, "Time:", selectedTime, "IsTransitioning:", isTransitioning);
-    if (isTransitioning || step !== 4) {
+    if (isTransitioning || step !== 5) {
       console.warn("BLOQUEADO: Intento de confirmación fuera de paso o durante transición.");
       return;
     }
@@ -324,13 +334,16 @@ export const BookingFlow: React.FC<{
           client_user_id: session?.user?.id || null,
           session_id: sessionId,
           station_id: selectedService.station_id || null,
-          custom_form_responses: formResponses
+          custom_form_responses: {
+            ...formResponses,
+            _time_mode: timePreference
+          }
         }).select('id').single();
 
         if (data?.id) {
           console.log("CITA CREADA EXITOSAMENTE - ID:", data.id);
           localStorage.setItem(`myturn_active_appointment_id_${tenantId}`, data.id);
-          setStep(5);
+          setStep(6);
         } else {
           throw new Error("No se pudo generar el turno.");
         }
@@ -440,20 +453,45 @@ export const BookingFlow: React.FC<{
         overflow: 'hidden'
       }}>
         {/* Header */}
-        <div style={{ padding: '1.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <p style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase', marginBottom: '0.25rem' }}>
-              {step === 5 ? 'Confirmación' : `Paso ${step} de 4`}
-            </p>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
-              {step === 1 && 'Selecciona un Servicio'}
-              {step === 2 && 'Elige tu Profesional'}
-              {step === 3 && 'Elige Fecha y Horario'}
-              {step === 4 && 'Confirmar Reserva'}
-              {step === 5 && '¡Cita Confirmada!'}
-            </h3>
+        <div style={{ padding: '1.35rem 1.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+            {step > 1 && step < 6 && (
+              <button
+                type="button"
+                onClick={() => handleStepChange(step - 1)}
+                aria-label="Paso anterior"
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+              >
+                <ChevronLeft size={18} />
+              </button>
+            )}
+            <div style={{ minWidth: 0 }}>
+              <p style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase', marginBottom: '0.2rem', marginTop: 0 }}>
+                {step === 6 ? 'Confirmación' : `Paso ${step} de 5`}
+              </p>
+              <h3 style={{ fontSize: '1.18rem', fontWeight: 800, margin: 0 }}>
+                {step === 1 && 'Selecciona un Servicio'}
+                {step === 2 && 'Elige tu Profesional'}
+                {step === 3 && 'Elige Fecha y Horario'}
+                {step === 4 && 'Preferencia de Horario'}
+                {step === 5 && 'Confirmar Reserva'}
+                {step === 6 && '¡Cita Confirmada!'}
+              </h3>
+            </div>
           </div>
-          <button onClick={step === 5 ? onSuccess : onClose} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+          <button onClick={step === 6 ? onSuccess : onClose} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0 }}>
             <X size={24} />
           </button>
         </div>
@@ -716,6 +754,142 @@ export const BookingFlow: React.FC<{
           )}
 
           {step === 4 && selectedService && selectedPro && selectedTime && (
+            <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', margin: '0 0 0.25rem', lineHeight: 1.45 }}>
+                Tu cita elegida es a las <strong style={{ color: 'var(--text)' }}>{formatDisplayTime12h(selectedTime)}</strong>. ¿Qué prefieres si el profesional termina antes?
+              </p>
+
+              {/* Option 1: Flexible / Adjust if slot frees up */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isTransitioning) {
+                    setTimePreference('flexible');
+                    handleStepChange(5);
+                  }
+                }}
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  padding: '1.15rem 1.1rem',
+                  borderRadius: '16px',
+                  background: timePreference === 'flexible' ? 'rgba(16,185,129,0.1)' : 'var(--background)',
+                  border: timePreference === 'flexible' ? '1.5px solid #10b981' : '1px solid var(--border)',
+                  cursor: isTransitioning ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.95rem',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <div
+                  style={{
+                    width: '46px',
+                    height: '46px',
+                    borderRadius: '14px',
+                    background: 'rgba(16,185,129,0.16)',
+                    color: '#34d399',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                  }}
+                >
+                  <Zap size={22} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.2rem' }}>
+                    <span style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--text)' }}>
+                      Ajustar si se libera espacio
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '0.62rem',
+                        fontWeight: 900,
+                        textTransform: 'uppercase',
+                        padding: '0.14rem 0.45rem',
+                        borderRadius: '999px',
+                        background: 'rgba(16,185,129,0.2)',
+                        color: '#34d399'
+                      }}
+                    >
+                      Más rápido
+                    </span>
+                  </div>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.4 }}>
+                    Si queda un hueco antes, tu reloj se ajusta solo y te avisamos para pasar más temprano.
+                  </p>
+                </div>
+                <ChevronRight size={18} color="#34d399" style={{ flexShrink: 0 }} />
+              </button>
+
+              {/* Option 2: Exact Time */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isTransitioning) {
+                    setTimePreference('exact');
+                    handleStepChange(5);
+                  }
+                }}
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  padding: '1.15rem 1.1rem',
+                  borderRadius: '16px',
+                  background: timePreference === 'exact' ? 'rgba(245,158,11,0.1)' : 'var(--background)',
+                  border: timePreference === 'exact' ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                  cursor: isTransitioning ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.95rem',
+                  transition: 'all 0.2s'
+                }}
+              >
+                <div
+                  style={{
+                    width: '46px',
+                    height: '46px',
+                    borderRadius: '14px',
+                    background: 'rgba(245,158,11,0.14)',
+                    color: 'var(--primary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                  }}
+                >
+                  <Clock size={22} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.2rem' }}>
+                    <span style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--text)' }}>
+                      Hora Exacta
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '0.62rem',
+                        fontWeight: 800,
+                        textTransform: 'uppercase',
+                        padding: '0.14rem 0.45rem',
+                        borderRadius: '999px',
+                        background: 'rgba(255,255,255,0.08)',
+                        color: 'var(--text-muted)'
+                      }}
+                    >
+                      Horario fijo
+                    </span>
+                  </div>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.4 }}>
+                    Mantener mi turno fijo a las {formatDisplayTime12h(selectedTime)} aunque el profesional termine antes.
+                  </p>
+                </div>
+                <ChevronRight size={18} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+              </button>
+            </div>
+          )}
+
+          {step === 5 && selectedService && selectedPro && selectedTime && (
             <div style={{ textAlign: 'center' }} className="animate-fade-in">
               <div style={{ 
                 width: '64px', 
@@ -747,9 +921,33 @@ export const BookingFlow: React.FC<{
                     return new Date(y, m - 1, d).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
                   })()}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Hora</span>
-                  <span style={{ fontWeight: 600 }}>{selectedTime}</span>
+                  <span style={{ fontWeight: 600 }}>{formatDisplayTime12h(selectedTime)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.5rem', borderTop: '1px solid var(--border)' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Modalidad</span>
+                  <button
+                    type="button"
+                    onClick={() => setTimePreference(prev => (prev === 'flexible' ? 'exact' : 'flexible'))}
+                    style={{
+                      background: timePreference === 'flexible' ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.12)',
+                      border: `1px solid ${timePreference === 'flexible' ? 'rgba(16,185,129,0.45)' : 'rgba(245,158,11,0.4)'}`,
+                      color: timePreference === 'flexible' ? '#34d399' : 'var(--primary)',
+                      padding: '0.24rem 0.6rem',
+                      borderRadius: '999px',
+                      fontSize: '0.73rem',
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      cursor: 'pointer'
+                    }}
+                    title="Toca para cambiar entre Hora Exacta o Ajustar si hay espacio"
+                  >
+                    {timePreference === 'flexible' ? <Zap size={12} /> : <Clock size={12} />}
+                    {timePreference === 'flexible' ? 'Ajustar si hay espacio' : 'Hora Exacta'}
+                  </button>
                 </div>
               </div>
               <div style={{ textAlign: 'left', marginBottom: '1.5rem' }}>
@@ -793,7 +991,7 @@ export const BookingFlow: React.FC<{
             </div>
           )}
 
-          {step === 5 && (
+          {step === 6 && (
             <div style={{ textAlign: 'center' }} className="animate-bounce-in">
               <div style={{ 
                 width: '80px', 
@@ -861,7 +1059,7 @@ export const BookingFlow: React.FC<{
             </div>
           )}
 
-          {step === 4 && selectedTime && requireConfirmation && (
+          {step === 5 && selectedTime && requireConfirmation && (
             <div style={{ marginTop: '1rem', padding: '1rem', background: 'rgba(245,158,11,0.1)', borderRadius: 'var(--radius-md)', border: '1px solid var(--primary)', textAlign: 'center' }}>
               <p style={{ margin: 0, fontSize: '0.875rem', fontWeight: 800, color: 'var(--primary)' }}>⚠️ Este negocio requiere confirmación de cita.</p>
               <p style={{ margin: '0.25rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>Tu cita pasará a un estado de revisión. Te notificaremos una vez que sea aprobada.</p>
@@ -870,7 +1068,7 @@ export const BookingFlow: React.FC<{
         </div>
 
         <div style={{ padding: '1.5rem', borderTop: '1px solid var(--border)' }}>
-          {step === 4 && selectedTime ? (
+          {step === 5 && selectedTime ? (
             <button 
               className="btn btn-primary" 
               style={{ width: '100%', padding: '1rem', opacity: isLoading ? 0.7 : 1 }}
@@ -886,9 +1084,9 @@ export const BookingFlow: React.FC<{
               onClick={() => { if (!isTransitioning) handleStepChange(4); }}
               disabled={isTransitioning}
             >
-              Continuar a Confirmación
+              Continuar
             </button>
-          ) : step === 5 ? (
+          ) : step === 6 ? (
             <button 
               className="btn btn-success" 
               style={{ width: '100%', padding: '1rem', fontWeight: 800 }}

@@ -6,6 +6,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   CreditCard,
   Crown,
@@ -256,7 +257,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
 
   // Client Booking Flow States (Cliente 1 -> Cliente 7)
   const [clientStage, setClientStage] = useState<
-    'home' | 'step1' | 'step2' | 'step3' | 'step4' | 'confirmed' | 'live_timer'
+    'home' | 'step1' | 'step2' | 'step3' | 'step3b' | 'step4' | 'confirmed' | 'live_timer'
   >('home');
   const [selectedService, setSelectedService] = useState<DemoService>(DEMO_SERVICES[0]);
   const [selectedDayId, setSelectedDayId] = useState<string>('hoy-27');
@@ -846,74 +847,135 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
              ================================================================== */}
           {roleView === 'client' && (
             <>
-              {/* Business Profile Header (Visible on Home & Live Timer, matching Cliente 1 & 7) */}
+              {/* Business Profile Header (Minimalist Luxury Format matching production ClientView) */}
               {(clientStage === 'home' || clientStage === 'live_timer') && (
                 <div
                   style={{
-                    background: '#141418',
-                    border: '1px solid rgba(255,255,255,0.08)',
-                    borderRadius: '16px',
-                    padding: '0.85rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.85rem'
+                    position: 'relative',
+                    overflow: 'hidden',
+                    background: '#16151a',
+                    border: '1px solid rgba(255,255,255,0.09)',
+                    borderRadius: '18px',
+                    padding: '0.85rem 0.9rem',
+                    boxShadow: '0 10px 24px -16px rgba(0,0,0,0.85)'
                   }}
                 >
-                  <div style={{ position: 'relative', width: '58px', height: '58px', flexShrink: 0 }}>
-                    <img
-                      src="/demo-mi-estilo-logo.png"
-                      alt="Mi Estilo Barber Shop"
-                      style={{
-                        width: '58px',
-                        height: '58px',
-                        borderRadius: '14px',
-                        objectFit: 'cover',
-                        border: '1.5px solid rgba(245,158,11,0.45)',
-                        background: '#ffffff'
-                      }}
-                    />
-                    <img
-                      src="/demo-barber-avatar.png"
-                      alt="Carlos Santana"
-                      style={{
-                        width: '26px',
-                        height: '26px',
-                        borderRadius: '50%',
-                        objectFit: 'cover',
-                        position: 'absolute',
-                        bottom: '-4px',
-                        right: '-4px',
-                        border: '2px solid #09090b'
-                      }}
-                    />
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: '1.02rem',
-                        fontWeight: 900,
-                        color: '#ffffff',
-                        lineHeight: 1.2
-                      }}
-                    >
-                      Mi Estilo Barber Shop
+                  {/* Soft Barbershop Cover Fading from Right */}
+                  <img
+                    src="/myturn-local-showcase.jpg"
+                    alt=""
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      right: 0,
+                      bottom: 0,
+                      width: '62%',
+                      height: '100%',
+                      objectFit: 'cover'
+                    }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      background:
+                        'linear-gradient(90deg, #16151a 0%, #16151a 38%, rgba(22,21,26,0.78) 56%, rgba(22,21,26,0.28) 84%, rgba(22,21,26,0.45) 100%)'
+                    }}
+                  />
+
+                  <div style={{ position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+                    <div style={{ position: 'relative', width: '54px', height: '54px', flexShrink: 0 }}>
+                      <img
+                        src="/demo-mi-estilo-logo.png"
+                        alt="Mi Estilo Barber Shop"
+                        style={{
+                          width: '54px',
+                          height: '54px',
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                          border: '2px solid rgba(255,255,255,0.18)',
+                          boxShadow: '0 6px 16px rgba(0,0,0,0.45)',
+                          background: '#ffffff',
+                          display: 'block'
+                        }}
+                      />
+                      <img
+                        src="/demo-barber-avatar.png"
+                        alt="Carlos Santana"
+                        style={{
+                          width: '22px',
+                          height: '22px',
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                          position: 'absolute',
+                          bottom: '-2px',
+                          right: '-2px',
+                          border: '2px solid #16151a'
+                        }}
+                      />
                     </div>
-                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#f59e0b', marginTop: '0.12rem' }}>
-                      CARLOS SANTANA • Especialista
+
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: '0.98rem',
+                          fontWeight: 800,
+                          color: '#ffffff',
+                          letterSpacing: '-0.02em',
+                          lineHeight: 1.2,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          textShadow: '0 1px 8px rgba(0,0,0,0.6)'
+                        }}
+                      >
+                        Mi Estilo Barber Shop
+                      </div>
+                      <div style={{ fontSize: '0.73rem', fontWeight: 500, color: 'rgba(255,255,255,0.7)', marginTop: '0.12rem' }}>
+                        Especialista
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '0.72rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          marginTop: '0.3rem',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.28rem',
+                            color: isShopOpen ? '#34d399' : '#f87171',
+                            fontWeight: 700
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: '6px',
+                              height: '6px',
+                              borderRadius: '50%',
+                              background: isShopOpen ? '#10b981' : '#ef4444',
+                              boxShadow: isShopOpen ? '0 0 6px #10b981' : '0 0 6px #ef4444'
+                            }}
+                          />
+                          {isShopOpen ? 'Abierto' : 'Cerrado'}
+                        </span>
+                        <span style={{ color: 'rgba(255,255,255,0.22)' }}>|</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.22rem', color: 'rgba(255,255,255,0.75)' }}>
+                          <Star size={11} fill="#f59e0b" color="#f59e0b" />
+                          <strong style={{ color: '#ffffff', fontWeight: 800 }}>5.0</strong>
+                          <span style={{ fontSize: '0.68rem' }}>(48 reseñas)</span>
+                        </span>
+                      </div>
                     </div>
-                    <div
-                      style={{
-                        fontSize: '0.7rem',
-                        color: '#a1a1aa',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.3rem',
-                        marginTop: '0.15rem'
-                      }}
-                    >
-                      <Star size={11} fill="#f59e0b" color="#f59e0b" />
-                      <strong style={{ color: '#fafafa' }}>5.0</strong> (48 reseñas) • Santo Domingo, RD
-                    </div>
+
+                    <ChevronRight size={16} color="rgba(255,255,255,0.7)" style={{ flexShrink: 0 }} />
                   </div>
                 </div>
               )}
@@ -1112,7 +1174,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 1 DE 4</div>
+                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 1 DE 5</div>
                       <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#ffffff' }}>Selecciona un Servicio</div>
                     </div>
                     <button
@@ -1193,7 +1255,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 2 DE 4</div>
+                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 2 DE 5</div>
                       <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#ffffff' }}>Elige tu Profesional</div>
                     </div>
                     <button
@@ -1264,7 +1326,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 3 DE 4</div>
+                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 3 DE 5</div>
                       <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#ffffff' }}>Elige Fecha y Horario</div>
                     </div>
                     <button
@@ -1358,7 +1420,7 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                             disabled={occupied}
                             onClick={() => {
                               setSelectedTime(timeLabel);
-                              setClientStage('step4');
+                              setClientStage('step3b');
                             }}
                             className={recommended ? 'demo-pulse-gold' : undefined}
                             style={{
@@ -1400,7 +1462,113 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                 </div>
               )}
 
-              {/* CLIENTE 5: PASO 4 DE 4 — CONFIRMAR RESERVA */}
+              {/* PASO 4 DE 5 — PREFERENCIA DE HORARIO (Hora Exacta vs Ajustar si se libera espacio) */}
+              {clientStage === 'step3b' && (
+                <div
+                  className="animate-fade-in"
+                  style={{
+                    background: '#141418',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    borderRadius: '18px',
+                    padding: '1.1rem',
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.75rem'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <div>
+                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 4 DE 5</div>
+                      <div style={{ fontSize: '1.12rem', fontWeight: 900, color: '#ffffff' }}>Preferencia de Horario</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setClientStage('step3')}
+                      style={{ background: 'none', border: 'none', color: '#a1a1aa', cursor: 'pointer' }}
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+
+                  <p style={{ fontSize: '0.76rem', color: '#a1a1aa', margin: 0, lineHeight: 1.4 }}>
+                    Elegiste <strong style={{ color: '#fff' }}>{selectedTime}</strong>. ¿Qué prefieres si el profesional termina antes?
+                  </p>
+
+                  {/* Option 1: Flexible */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAcceptsEarlyAdvance(true);
+                      setClientStage('step4');
+                    }}
+                    className="demo-pulse-gold"
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.88rem 0.85rem',
+                      borderRadius: '14px',
+                      background: acceptsEarlyAdvance ? 'rgba(16,185,129,0.12)' : '#09090b',
+                      border: acceptsEarlyAdvance ? '1.5px solid #10b981' : '1px solid rgba(16,185,129,0.4)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.75rem'
+                    }}
+                  >
+                    <div style={{ width: '38px', height: '38px', borderRadius: '11px', background: 'rgba(16,185,129,0.16)', color: '#34d399', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Zap size={18} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#ffffff' }}>Ajustar si se libera espacio</span>
+                        <span style={{ fontSize: '0.56rem', fontWeight: 900, padding: '0.1rem 0.4rem', borderRadius: '999px', background: 'rgba(16,185,129,0.2)', color: '#34d399' }}>MÁS RÁPIDO</span>
+                      </div>
+                      <p style={{ fontSize: '0.68rem', color: '#a1a1aa', margin: '0.18rem 0 0', lineHeight: 1.35 }}>
+                        Tu reloj se adelanta solo y te avisamos para pasar antes.
+                      </p>
+                    </div>
+                    <ChevronRight size={16} color="#34d399" style={{ flexShrink: 0 }} />
+                  </button>
+
+                  {/* Option 2: Exact */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAcceptsEarlyAdvance(false);
+                      setClientStage('step4');
+                    }}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '0.88rem 0.85rem',
+                      borderRadius: '14px',
+                      background: !acceptsEarlyAdvance ? 'rgba(245,158,11,0.1)' : '#09090b',
+                      border: !acceptsEarlyAdvance ? '1.5px solid #f59e0b' : '1px solid rgba(255,255,255,0.1)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.75rem'
+                    }}
+                  >
+                    <div style={{ width: '38px', height: '38px', borderRadius: '11px', background: 'rgba(245,158,11,0.14)', color: '#f59e0b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Clock size={18} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.84rem', fontWeight: 800, color: '#ffffff' }}>Hora Exacta</span>
+                        <span style={{ fontSize: '0.56rem', fontWeight: 800, padding: '0.1rem 0.4rem', borderRadius: '999px', background: 'rgba(255,255,255,0.08)', color: '#a1a1aa' }}>FIJO</span>
+                      </div>
+                      <p style={{ fontSize: '0.68rem', color: '#a1a1aa', margin: '0.18rem 0 0', lineHeight: 1.35 }}>
+                        Mantener mi cita fija a las {selectedTime} aunque se desocupe antes.
+                      </p>
+                    </div>
+                    <ChevronRight size={16} color="#a1a1aa" style={{ flexShrink: 0 }} />
+                  </button>
+                </div>
+              )}
+
+              {/* CLIENTE 5: PASO 5 DE 5 — CONFIRMAR RESERVA */}
               {clientStage === 'step4' && (
                 <div
                   className="animate-fade-in"
@@ -1417,12 +1585,12 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                     <div>
-                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 4 DE 4</div>
+                      <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#f59e0b' }}>PASO 5 DE 5</div>
                       <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#ffffff' }}>Confirmar Reserva</div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setClientStage('step3')}
+                      onClick={() => setClientStage('step3b')}
                       style={{ background: 'none', border: 'none', color: '#a1a1aa', cursor: 'pointer' }}
                     >
                       <X size={18} />
@@ -1692,180 +1860,241 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                 </div>
               )}
 
-              {/* CLIENTE 7: LIVE COUNTDOWN CLOCK (Synced with Pro Actions!) */}
-              {clientStage === 'live_timer' && (
-                <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem', flex: 1 }}>
-                  <div
-                    style={{
-                      padding: '0.6rem 0.8rem',
-                      borderRadius: '12px',
-                      background: 'rgba(16,185,129,0.1)',
-                      border: '1px solid rgba(16,185,129,0.4)',
-                      color: '#34d399',
-                      fontSize: '0.76rem',
-                      fontWeight: 800,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.45rem'
-                    }}
-                  >
-                    <CheckCircle2 size={15} />
-                    {userApt?.status === 'finished'
-                      ? '¡Tu corte fue completado! Gracias por visitarnos.'
-                      : userApt?.status === 'attending'
-                      ? '¡Carlos Santana te está atendiendo ahora mismo!'
-                      : `¡Tienes un turno activo para ${userApt?.dayLabel || selectedDay.fullLabel} a las ${userApt?.time || selectedTime}!`}
-                  </div>
+              {/* CLIENTE 7: MINIMALIST LIVE COUNTDOWN CLOCK (Synced with Pro Actions!) */}
+              {clientStage === 'live_timer' && (() => {
+                const rawDayLabel = userApt?.dayLabel || selectedDay.fullLabel;
+                const dayParts = rawDayLabel.split(',');
+                const topDateDisplay = dayParts.length > 1 ? dayParts[1].trim() : rawDayLabel;
+                const subWeekdayDisplay = dayParts.length > 1 ? dayParts[0].trim() : 'Confirmado';
+                const formattedTurn = `#${String(userAptIndex >= 0 ? userAptIndex + 1 : 1).padStart(2, '0')}`;
+                const displaySeconds =
+                  userApt?.status === 'finished'
+                    ? 0
+                    : userApt?.status === 'attending'
+                    ? userApt.remainingServiceSec
+                    : userWaitSeconds;
+                const displayClock =
+                  displaySeconds >= 3600 ? formatClockHMS(displaySeconds) : formatClockMS(displaySeconds);
+                const isAttending = userApt?.status === 'attending';
+                const isFinished = userApt?.status === 'finished';
 
-                  {/* Big Live Countdown Card (Exact Cliente 7.jpeg aesthetic) */}
-                  <div
-                    style={{
-                      background: '#141418',
-                      border: '1px solid rgba(245,158,11,0.35)',
-                      borderTop: '3px solid #f59e0b',
-                      borderRadius: '18px',
-                      padding: '1.15rem 1rem',
-                      textAlign: 'center',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: '0.65rem'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a1a1aa', letterSpacing: '0.08em' }}>
-                      {userApt?.status === 'finished'
-                        ? 'TURNO FINALIZADO'
-                        : userApt?.status === 'attending'
-                        ? 'EN SILLA • TIEMPO DE CORTE'
-                        : `TURNO #${userAptIndex >= 0 ? userAptIndex + 1 : 1}`}
-                    </div>
-
-                    <div
-                      style={{
-                        fontSize: 'clamp(2.2rem, 5vw, 2.75rem)',
-                        fontWeight: 900,
-                        fontFamily: 'monospace',
-                        color:
-                          userApt?.status === 'attending' || userApt?.status === 'finished' || clientsAhead === 0
-                            ? '#34d399'
-                            : '#f59e0b',
-                        letterSpacing: '0.04em',
-                        lineHeight: 1
-                      }}
-                    >
-                      {userApt?.status === 'finished'
-                        ? '00:00:00'
-                        : userApt?.status === 'attending'
-                        ? formatClockHMS(userApt.remainingServiceSec)
-                        : formatClockHMS(userWaitSeconds)}
-                    </div>
-
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '1rem',
-                        fontSize: '0.76rem',
-                        color: '#d4d4d8',
-                        fontWeight: 600
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                        <Clock size={13} color="#a1a1aa" />
-                        {userApt?.status === 'attending'
-                          ? `${Math.ceil(userApt.remainingServiceSec / 60)} min de servicio`
-                          : `${userWaitMinutes} min restantes`}
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                        <Users size={13} color="#a1a1aa" />
-                        {clientsAhead} {clientsAhead === 1 ? 'cliente antes' : 'clientes antes'}
-                      </span>
-                    </div>
-
-                    <div
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.7rem',
-                        borderRadius: '12px',
-                        background: '#09090b',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem'
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: '0.68rem',
-                          fontWeight: 900,
-                          padding: '0.28rem 0.65rem',
-                          borderRadius: '999px',
-                          background:
-                            clientsAhead === 0 || userApt?.status === 'attending'
-                              ? 'rgba(16,185,129,0.16)'
-                              : 'rgba(245,158,11,0.16)',
-                          color:
-                            clientsAhead === 0 || userApt?.status === 'attending'
-                              ? '#34d399'
-                              : '#fbbf24'
-                        }}
-                      >
-                        {userApt?.status === 'finished'
-                          ? 'ESTADO: COMPLETADO'
-                          : userApt?.status === 'attending'
-                          ? 'ESTADO: ATENDIENDO'
-                          : clientsAhead === 0
-                          ? 'ESTADO: ¡ES TU TURNO!'
-                          : clientsAhead === 1
-                          ? 'ESTADO: PRÓXIMO'
-                          : 'ESTADO: EN ESPERA'}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={handlePlayAlertPing}
-                        style={{
-                          background: alertPinged ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.06)',
-                          border: '1px solid rgba(255,255,255,0.1)',
-                          borderRadius: '999px',
-                          color: alertPinged ? '#34d399' : '#d4d4d8',
-                          fontSize: '0.68rem',
-                          fontWeight: 700,
-                          padding: '0.28rem 0.65rem',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.3rem'
-                        }}
-                      >
-                        <Volume2 size={12} /> {alertPinged ? '¡Alerta sonando!' : 'Probar Alerta'}
-                      </button>
-                    </div>
-
-                    {/* Client-Only Schedule Control + 15-min Auto Alarm Rule */}
-                    {userApt?.status === 'waiting' && (
+                return (
+                  <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', flex: 1 }}>
+                    {/* Minimalist "TU PRÓXIMA CITA" Card with Floating Pill */}
+                    <div style={{ position: 'relative', paddingTop: '0.72rem' }}>
                       <div
                         style={{
-                          width: '100%',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '0.4rem'
+                          position: 'absolute',
+                          top: 0,
+                          left: '50%',
+                          transform: 'translateX(-50%)',
+                          zIndex: 3,
+                          background: isAttending || isFinished ? '#10b981' : '#f59e0b',
+                          color: '#09090b',
+                          padding: '0.26rem 0.9rem',
+                          borderRadius: '999px',
+                          fontSize: '0.67rem',
+                          fontWeight: 900,
+                          letterSpacing: '0.04em',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          whiteSpace: 'nowrap',
+                          boxShadow: '0 6px 16px rgba(0,0,0,0.45)'
                         }}
                       >
+                        <Calendar size={12} strokeWidth={2.5} />
+                        {isFinished ? 'CITA COMPLETADA' : isAttending ? 'EN ATENCIÓN AHORA' : 'TU PRÓXIMA CITA'}
+                      </div>
+
+                      <div
+                        style={{
+                          borderRadius: '18px',
+                          padding: '1.35rem 0.95rem 0.95rem',
+                          background: 'linear-gradient(180deg, rgba(28,27,34,0.96) 0%, rgba(18,17,23,0.99) 100%)',
+                          border: '1px solid rgba(255,255,255,0.1)'
+                        }}
+                      >
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1px 1fr', alignItems: 'center', gap: '0.45rem', textAlign: 'center' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.15rem' }}>
+                            <Calendar size={15} color="#f59e0b" />
+                            <span style={{ fontSize: '1.05rem', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>
+                              {topDateDisplay}
+                            </span>
+                            <span style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.6)', fontWeight: 500 }}>
+                              {subWeekdayDisplay}
+                            </span>
+                          </div>
+
+                          <div style={{ width: '1px', height: '46px', background: 'rgba(255,255,255,0.14)' }} />
+
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.2rem' }}>
+                            <Clock size={15} color="#f59e0b" />
+                            <span style={{ fontSize: '1.05rem', fontWeight: 800, color: '#ffffff', lineHeight: 1.15 }}>
+                              {(userApt?.time || selectedTime).replace('AM', 'a. m.').replace('PM', 'p. m.')}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            marginTop: '0.85rem',
+                            padding: '0.46rem 0.85rem',
+                            borderRadius: '999px',
+                            border: '1px solid rgba(16,185,129,0.55)',
+                            background: 'rgba(16,185,129,0.08)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '0.4rem'
+                          }}
+                        >
+                          <CheckCircle2 size={14} color="#34d399" />
+                          <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#34d399' }}>
+                            {isFinished
+                              ? '¡Corte completado! Gracias'
+                              : isAttending
+                              ? 'Servicio en curso con Carlos'
+                              : 'Reserva confirmada'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Minimalist "MI TURNO" Card with Pure-White Countdown & Curved Accent */}
+                    <div
+                      style={{
+                        position: 'relative',
+                        overflow: 'hidden',
+                        borderRadius: '18px',
+                        padding: '1.1rem 1rem 1.35rem',
+                        textAlign: 'center',
+                        background: 'linear-gradient(180deg, rgba(28,27,34,0.96) 0%, rgba(18,17,23,0.99) 100%)',
+                        border: '1px solid rgba(255,255,255,0.1)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.65rem', marginBottom: '0.25rem' }}>
+                        <span style={{ flex: 1, maxWidth: '54px', height: '1px', background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.18))' }} />
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.15em', color: 'rgba(255,255,255,0.62)' }}>
+                          MI TURNO
+                        </span>
+                        <span style={{ flex: 1, maxWidth: '54px', height: '1px', background: 'linear-gradient(270deg, transparent, rgba(255,255,255,0.18))' }} />
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: '1.85rem',
+                          fontWeight: 900,
+                          lineHeight: 1.05,
+                          color: isAttending || isFinished ? '#34d399' : '#f59e0b'
+                        }}
+                      >
+                        {formattedTurn}
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: 'clamp(2.35rem, 6vw, 2.9rem)',
+                          fontWeight: 800,
+                          color: isQueuePaused ? '#71717a' : '#ffffff',
+                          fontVariantNumeric: 'tabular-nums',
+                          letterSpacing: '0.02em',
+                          lineHeight: 1.08,
+                          margin: '0.25rem 0 0.35rem'
+                        }}
+                      >
+                        {isQueuePaused ? '--:--' : displayClock}
+                      </div>
+
+                      <p
+                        style={{
+                          fontSize: '0.74rem',
+                          fontWeight: isAttending || isQueuePaused ? 700 : 500,
+                          color: isQueuePaused
+                            ? '#f87171'
+                            : isAttending || isFinished
+                            ? '#34d399'
+                            : 'rgba(255,255,255,0.62)',
+                          margin: 0
+                        }}
+                      >
+                        {isQueuePaused
+                          ? 'El profesional hizo una pausa breve'
+                          : isFinished
+                          ? 'Turno finalizado con éxito'
+                          : isAttending
+                          ? 'Tu turno está en atención ahora'
+                          : 'Tiempo estimado para tu cita'}
+                      </p>
+
+                      <div style={{ height: '1px', background: 'rgba(255,255,255,0.08)', margin: '0.85rem 0 0.72rem' }} />
+
+                      <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', position: 'relative', zIndex: 2 }}>
+                        <Users size={14} color="rgba(255,255,255,0.7)" />
+                        <span style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.72)', fontWeight: 500 }}>
+                          {isAttending ? (
+                            <strong style={{ color: '#34d399', fontWeight: 800 }}>En la estación de atención</strong>
+                          ) : (
+                            <>
+                              <strong style={{ color: '#ffffff', fontWeight: 800 }}>{clientsAhead}</strong>{' '}
+                              {clientsAhead === 1 ? 'cliente antes que tú' : 'clientes antes que tú'}
+                            </>
+                          )}
+                        </span>
+                      </div>
+
+                      {/* Subtle Gold Bottom-Right Curved Accent */}
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 400 26"
+                        preserveAspectRatio="none"
+                        style={{ position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', height: '16px', pointerEvents: 'none', display: 'block' }}
+                      >
+                        <path
+                          d="M0,26 L400,26 L400,4 C315,18 225,24 120,26 Z"
+                          fill={isAttending || isFinished ? '#10b981' : '#f59e0b'}
+                          fillOpacity="0.85"
+                        />
+                      </svg>
+                    </div>
+
+                    {/* Clean Full-Width Notification Pill */}
+                    <button
+                      type="button"
+                      onClick={handlePlayAlertPing}
+                      style={{
+                        width: '100%',
+                        padding: '0.72rem 1rem',
+                        borderRadius: '999px',
+                        border: '1.5px solid #f59e0b',
+                        background: 'rgba(24,23,30,0.9)',
+                        color: '#ffffff',
+                        display: 'grid',
+                        gridTemplateColumns: '16px 1fr 16px',
+                        alignItems: 'center',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <span aria-hidden="true" />
+                      <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 700 }}>
+                        {alertPinged ? <CheckCircle2 size={15} color="#34d399" /> : <Bell size={15} color="#f59e0b" />}
+                        {alertPinged ? '¡Alerta sonando!' : 'Activar notificaciones'}
+                      </span>
+                      <ChevronRight size={15} color="rgba(255,255,255,0.65)" style={{ justifySelf: 'end' }} />
+                    </button>
+
+                    {/* Client-Only Schedule Control (Compact interactive toggle for B2B Demo) */}
+                    {userApt?.status === 'waiting' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                         <button
                           type="button"
                           onClick={handleToggleClientEarlyAdvance}
                           style={{
                             width: '100%',
-                            padding: '0.46rem 0.65rem',
-                            borderRadius: '10px',
-                            background: userAcceptsAdvance
-                              ? 'rgba(16,185,129,0.12)'
-                              : 'rgba(255,255,255,0.03)',
-                            border: userAcceptsAdvance
-                              ? '1px solid rgba(16,185,129,0.4)'
-                              : '1px solid rgba(255,255,255,0.09)',
+                            padding: '0.48rem 0.7rem',
+                            borderRadius: '11px',
+                            background: userAcceptsAdvance ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.03)',
+                            border: userAcceptsAdvance ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(255,255,255,0.08)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
@@ -1873,55 +2102,21 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                             cursor: 'pointer'
                           }}
                         >
-                          <span
-                            style={{
-                              fontSize: '0.67rem',
-                              fontWeight: 800,
-                              color: userAcceptsAdvance ? '#34d399' : '#d4d4d8',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '0.3rem'
-                            }}
-                          >
+                          <span style={{ fontSize: '0.67rem', fontWeight: 800, color: userAcceptsAdvance ? '#34d399' : '#d4d4d8', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                             <Zap size={12} color={userAcceptsAdvance ? '#34d399' : '#a1a1aa'} />
-                            {userAcceptsAdvance
-                              ? 'Adelanto automático: ACTIVADO'
-                              : `Hora fija (${userApt?.time || selectedTime}): no adelantar`}
+                            {userAcceptsAdvance ? 'Adelanto automático: ACTIVADO' : `Hora fija (${userApt?.time || selectedTime}): no adelantar`}
                           </span>
-                          <span
-                            style={{
-                              fontSize: '0.62rem',
-                              fontWeight: 900,
-                              color: userAcceptsAdvance ? '#09090b' : '#fbbf24',
-                              background: userAcceptsAdvance ? '#34d399' : 'rgba(245,158,11,0.14)',
-                              padding: '0.14rem 0.45rem',
-                              borderRadius: '6px'
-                            }}
-                          >
+                          <span style={{ fontSize: '0.62rem', fontWeight: 900, color: userAcceptsAdvance ? '#09090b' : '#fbbf24', background: userAcceptsAdvance ? '#34d399' : 'rgba(245,158,11,0.14)', padding: '0.14rem 0.45rem', borderRadius: '6px' }}>
                             {userAcceptsAdvance ? 'ON' : 'ACTIVAR'}
                           </span>
                         </button>
-
-                        <div
-                          style={{
-                            fontSize: '0.64rem',
-                            color: '#a1a1aa',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '0.3rem'
-                          }}
-                        >
-                          <Bell size={11} color="#fbbf24" />
-                          Alarma automática: suena cada 5 min en los últimos 15 min
-                        </div>
 
                         {autoAlarmNotice && (
                           <div
                             className="animate-fade-in"
                             style={{
-                              padding: '0.45rem 0.6rem',
-                              borderRadius: '9px',
+                              padding: '0.45rem 0.65rem',
+                              borderRadius: '10px',
                               background: 'rgba(245,158,11,0.14)',
                               border: '1px solid rgba(245,158,11,0.45)',
                               color: '#fde68a',
@@ -1935,7 +2130,6 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                         )}
                       </div>
                     )}
-                  </div>
 
                   {/* Interactive Prompt to Switch to Professional View */}
                   {userApt?.status !== 'finished' && (
@@ -1968,7 +2162,8 @@ export const InteractiveLiveDemo: React.FC<InteractiveLiveDemoProps> = ({
                     </button>
                   )}
                 </div>
-              )}
+                );
+              })()}
             </>
           )}
 

@@ -1353,3 +1353,201 @@ input[type="time"]:focus {
   }
 }
 
+/* Animated Hand-Holding-iPhone Live Chronometer Showcase */
+.hub-phone-showcase {
+  position: relative;
+  border-radius: 26px;
+  overflow: hidden;
+  background: radial-gradient(circle at 86% 24%, rgba(245, 158, 11, 0.11) 0%, transparent 46%), #0b0d0b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 24px 55px -24px rgba(0, 0, 0, 0.9);
+}
+
+.hub-phone-showcase-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.hub-phone-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 0.75rem 0.5rem;
+  background: transparent;
+}
+
+.hub-phone-frame {
+  position: relative;
+  width: 100%;
+  max-width: 390px;
+  aspect-ratio: 667 / 1000;
+  overflow: hidden;
+  user-select: none;
+  background: transparent;
+}
+
+.hub-phone-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  -webkit-mask-image:
+    linear-gradient(90deg, transparent 0%, #000 18%, #000 84%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(90deg, transparent 0%, #000 18%, #000 84%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
+  mask-composite: intersect;
+}
+
+.hub-phone-vignette {
+  display: none;
+}
+
+.hub-phone-screen {
+  position: absolute;
+  left: 32.35%;
+  top: 16.3%;
+  width: 35.3%;
+  height: 51.65%;
+  border-radius: 10.5% / 4.8%;
+  overflow: hidden;
+  background: #0c0b10;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.92);
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.hub-phone-notch {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 50%;
+  height: 5.4%;
+  background: #000000;
+  border-radius: 0 0 10px 10px;
+  z-index: 4;
+}
+
+.hub-mini-ui {
+  width: 100%;
+  height: 100%;
+  padding: 13cqw 5cqw 5.5cqw;
+  display: flex;
+  flex-direction: column;
+  gap: 4.2cqw;
+  box-sizing: border-box;
+  background: linear-gradient(180deg, #100f15 0%, #09080d 100%);
+}
+
+.hub-mini-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1cqw;
+}
+
+.hub-mini-live-dot {
+  width: 2.6cqw;
+  height: 2.6cqw;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 6cqw #34d399;
+  animation: hub-live-pulse 1.4s ease-in-out infinite;
+}
+
+.hub-mini-card {
+  background: linear-gradient(180deg, rgba(29, 28, 36, 0.96) 0%, rgba(19, 18, 25, 0.99) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7cqw;
+}
+
+.hub-mini-timer {
+  font-size: 21.5cqw;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1.05;
+  margin-top: 1.8cqw;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hub-mini-colon {
+  color: rgba(255, 255, 255, 0.85);
+  animation: hub-colon-blink 1s steps(2, start) infinite;
+}
+
+@keyframes hub-colon-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.35; }
+}
+
+@keyframes hub-live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
+.hub-phone-copy {
+  padding: 2.5rem 2.75rem 2.5rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.hub-phone-headline {
+  font-size: clamp(2rem, 3.8vw, 3.25rem);
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
+
+.hub-phone-subcopy {
+  font-size: clamp(0.98rem, 1.35vw, 1.18rem);
+  color: rgba(255, 255, 255, 0.76);
+  line-height: 1.5;
+  margin: 0;
+  max-width: 520px;
+}
+
+.hub-phone-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.35rem;
+}
+
+@media (max-width: 860px) {
+  .hub-phone-showcase-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .hub-phone-stage {
+    padding: 0.75rem 0.5rem 0;
+  }
+  .hub-phone-frame {
+    max-width: 320px;
+  }
+  .hub-phone-copy {
+    padding: 0.35rem 1.35rem 1.85rem;
+    align-items: center;
+    text-align: center;
+  }
+  .hub-phone-headline {
+    font-size: clamp(1.65rem, 6.5vw, 2.2rem);
+  }
+  .hub-phone-actions {
+    justify-content: center;
+  }
+}
+
+

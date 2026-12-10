@@ -64,7 +64,9 @@ function App() {
   const [setupPrefill, setSetupPrefill] = useState<{ businessName?: string; nicheId?: string }>({});
   const [activeClaimToken, setActiveClaimToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
-    return new URLSearchParams(window.location.search).get('claim');
+    const urlToken = new URLSearchParams(window.location.search).get('claim');
+    if (urlToken) return urlToken;
+    return localStorage.getItem('myturn_pending_claim_token');
   });
 
   const [loading, setLoading] = useState(true);
@@ -739,6 +741,9 @@ function App() {
           <BusinessClaimModal
             claimToken={activeClaimToken}
             onSuccess={(tenantId) => {
+              localStorage.removeItem('myturn_pending_claim_token');
+              localStorage.removeItem('myturn_claim_auto_complete');
+              localStorage.removeItem('myturn_pending_claim_name');
               setActiveClaimToken(null);
               const url = new URL(window.location.href);
               url.searchParams.delete('claim');
@@ -747,6 +752,9 @@ function App() {
               handleSetView('barber');
             }}
             onClose={() => {
+              localStorage.removeItem('myturn_pending_claim_token');
+              localStorage.removeItem('myturn_claim_auto_complete');
+              localStorage.removeItem('myturn_pending_claim_name');
               setActiveClaimToken(null);
               const url = new URL(window.location.href);
               url.searchParams.delete('claim');

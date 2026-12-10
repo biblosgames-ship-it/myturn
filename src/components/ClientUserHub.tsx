@@ -8,6 +8,7 @@ import { NicheIcon } from './ui/NicheIcon';
 import { parseCoordsFromMapUrl, calculateDistanceKm, formatDistance, type GeoCoords } from '../lib/geoUtils';
 import { getBusinessHoursInfo } from '../lib/scheduleUtils';
 import { DEFAULT_PLATFORM_TESTIMONIALS, type PlatformTestimonial } from '../lib/defaultTestimonials';
+import { AnimatedPhoneShowcase } from './AnimatedPhoneShowcase';
 
 interface SavedBusiness {
   id: string;
@@ -1515,121 +1516,11 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
         </section>
       )}
 
-      {/* Unified Visual Recommendation Banner (Share + Link to Business Landing Page) */}
-      <section
-        style={{
-          position: 'relative',
-          borderRadius: '24px',
-          overflow: 'hidden',
-          minHeight: '215px',
-          border: '1px solid rgba(245, 158, 11, 0.35)',
-          boxShadow: '0 18px 45px -20px rgba(0, 0, 0, 0.85), 0 0 28px -15px rgba(245, 158, 11, 0.2)',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'flex-end',
-          transition: 'transform 0.2s ease'
-        }}
-      >
-        <img
-          src="/myturn-local-showcase.jpg"
-          alt="Mi Turno en pantalla dentro del local"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            objectPosition: '56% center'
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background:
-              'linear-gradient(180deg, rgba(9,9,11,0.14) 0%, rgba(9,9,11,0.42) 45%, rgba(9,9,11,0.95) 100%)'
-          }}
-        />
-        <div
-          style={{
-            position: 'relative',
-            zIndex: 2,
-            padding: '1.25rem 1.35rem',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.85rem'
-          }}
-        >
-          <div>
-            <h4
-              style={{
-                fontSize: '1.08rem',
-                fontWeight: 900,
-                margin: '0 0 0.25rem 0',
-                color: '#ffffff',
-                lineHeight: 1.22,
-                textShadow: '0 2px 12px rgba(0,0,0,0.65)'
-              }}
-            >
-              Recomienda <span style={{ color: '#fbbf24' }}>Mi Turno</span> a esos negocios donde tienes que esperar...
-            </h4>
-            <p style={{ fontSize: '0.82rem', color: 'rgba(255,255,255,0.82)', margin: 0, fontWeight: 600, lineHeight: 1.4 }}>
-              y olvídate de hacer fila.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={handleShare}
-              title="Compartir Mi Turno"
-              style={{
-                background: 'var(--primary)',
-                padding: '0.52rem 1rem',
-                borderRadius: '999px',
-                border: 'none',
-                color: '#09090b',
-                fontWeight: 900,
-                fontSize: '0.78rem',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '0.4rem',
-                cursor: 'pointer',
-                flexShrink: 0,
-                boxShadow: '0 6px 18px rgba(245, 158, 11, 0.35)'
-              }}
-            >
-              <Share2 size={15} strokeWidth={2.75} />
-              Compartir
-            </button>
-
-            {onOpenBusinessLanding && (
-              <button
-                type="button"
-                onClick={onOpenBusinessLanding}
-                style={{
-                  background: 'rgba(255, 255, 255, 0.08)',
-                  backdropFilter: 'blur(8px)',
-                  border: '1px solid rgba(245, 158, 11, 0.45)',
-                  color: '#fbbf24',
-                  padding: '0.5rem 0.95rem',
-                  borderRadius: '999px',
-                  fontWeight: 800,
-                  fontSize: '0.78rem',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                  cursor: 'pointer'
-                }}
-              >
-                Conocer más <ArrowRight size={14} />
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
+      {/* Animated Hand-Holding-iPhone Live Chronometer Recommendation Banner */}
+      <AnimatedPhoneShowcase
+        onShare={handleShare}
+        onOpenBusinessLanding={onOpenBusinessLanding}
+      />
 
       {/* Compact User & Business Testimonials (República Dominicana) */}
       {showTestimonialsSection && testimonials.length > 0 && (
@@ -1768,6 +1659,122 @@ Listo, ya tienes una página web profesional de tu negocio que a la vez es;
           </div>
         </section>
       )}
+
+      {/* Unified Visual Recommendation Banner (Barbershop Showcase) */}
+      <section
+        style={{
+          position: 'relative',
+          borderRadius: '24px',
+          overflow: 'hidden',
+          minHeight: '215px',
+          border: '1px solid rgba(245, 158, 11, 0.35)',
+          boxShadow: '0 18px 45px -20px rgba(0, 0, 0, 0.85), 0 0 28px -15px rgba(245, 158, 11, 0.2)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'flex-end',
+          transition: 'transform 0.2s ease'
+        }}
+      >
+        <img
+          src="/myturn-local-showcase.jpg"
+          alt="Mi Turno en pantalla dentro del local"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            objectPosition: '56% center'
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background:
+              'linear-gradient(180deg, rgba(9,9,11,0.14) 0%, rgba(9,9,11,0.42) 45%, rgba(9,9,11,0.95) 100%)'
+          }}
+        />
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 2,
+            padding: '1.25rem 1.35rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.85rem'
+          }}
+        >
+          <div>
+            <h4
+              style={{
+                fontSize: '1.08rem',
+                fontWeight: 900,
+                margin: '0 0 0.25rem 0',
+                color: '#ffffff',
+                lineHeight: 1.22,
+                textShadow: '0 2px 12px rgba(0,0,0,0.65)'
+              }}
+            >
+              Recomienda <span style={{ color: '#fbbf24' }}>Mi Turno</span> a esos negocios donde tienes que esperar...
+            </h4>
+            <p style={{ fontSize: '0.82rem', color: 'rgba(255,255,255,0.82)', margin: 0, fontWeight: 600, lineHeight: 1.4 }}>
+              y olvídate de hacer fila.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleShare}
+              title="Compartir Mi Turno"
+              style={{
+                background: 'var(--primary)',
+                padding: '0.52rem 1rem',
+                borderRadius: '999px',
+                border: 'none',
+                color: '#09090b',
+                fontWeight: 900,
+                fontSize: '0.78rem',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.4rem',
+                cursor: 'pointer',
+                flexShrink: 0,
+                boxShadow: '0 6px 18px rgba(245, 158, 11, 0.35)'
+              }}
+            >
+              <Share2 size={15} strokeWidth={2.75} />
+              Compartir
+            </button>
+
+            {onOpenBusinessLanding && (
+              <button
+                type="button"
+                onClick={onOpenBusinessLanding}
+                style={{
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  backdropFilter: 'blur(8px)',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  color: '#fbbf24',
+                  padding: '0.5rem 0.95rem',
+                  borderRadius: '999px',
+                  fontWeight: 800,
+                  fontSize: '0.78rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  cursor: 'pointer'
+                }}
+              >
+                Conocer más <ArrowRight size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* QR Scanning Modal */}
       {isScanning && (

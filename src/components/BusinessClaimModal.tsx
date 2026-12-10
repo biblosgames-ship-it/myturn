@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
-import { Building2, CheckCircle2, ShieldCheck, ArrowRight, Loader2, AlertCircle, Sparkles, Lock, Mail, User, KeyRound } from 'lucide-react';
+import { ShieldCheck, ArrowRight, Loader2, AlertCircle, Sparkles, Mail, User, KeyRound, CheckCircle2 } from 'lucide-react';
 
 interface BusinessClaimModalProps {
   claimToken: string;
@@ -8,18 +8,73 @@ interface BusinessClaimModalProps {
   onClose: () => void;
 }
 
+const GoogleGIcon: React.FC<{ size?: number }> = ({ size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+    />
+    <path
+      fill="#34A853"
+      d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+    />
+  </svg>
+);
+
 export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimToken, onSuccess, onClose }) => {
   const [loading, setLoading] = useState(true);
   const [tenant, setTenant] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Form state
+  // Current session state (for 1-click claim or Google OAuth return)
+  const [existingUser, setExistingUser] = useState<{ id: string; email: string; fullName: string } | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [autoCompletingGoogle, setAutoCompletingGoogle] = useState(false);
+  const autoClaimAttemptedRef = useRef(false);
+
+  // Form state (email/password fallback)
   const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const finalizeClaimRpc = async (ownerNameHint: string, targetTenantId: string) => {
+    const { data: claimResult, error: claimRpcErr } = await supabase.rpc('claim_business_by_token', {
+      p_claim_token: claimToken,
+      p_full_name: ownerNameHint || 'Propietario'
+    });
+
+    if (claimRpcErr) {
+      throw new Error(claimRpcErr.message || 'No se pudo validar el enlace de vinculación.');
+    }
+
+    const claimedTenantId = (claimResult as any)?.tenant_id || targetTenantId;
+
+    localStorage.setItem('myturn_last_view', 'barber');
+    localStorage.removeItem('myturn_pending_claim_token');
+    localStorage.removeItem('myturn_claim_auto_complete');
+    localStorage.removeItem('myturn_pending_claim_name');
+
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('claim');
+      window.history.replaceState({}, '', url.pathname + (url.searchParams.toString() ? '?' + url.searchParams.toString() : ''));
+    } catch {
+      // Fallback
+    }
+
+    onSuccess(claimedTenantId);
+  };
 
   useEffect(() => {
     const fetchTenantToClaim = async () => {
@@ -47,6 +102,9 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
         }
 
         if (!data) {
+          localStorage.removeItem('myturn_pending_claim_token');
+          localStorage.removeItem('myturn_claim_auto_complete');
+          localStorage.removeItem('myturn_pending_claim_name');
           setError('El enlace de vinculación no es válido, ha caducado o el negocio ya fue reclamado.');
         } else {
           setTenant(data);
@@ -66,6 +124,99 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
       fetchTenantToClaim();
     }
   }, [claimToken]);
+
+  // Detect active session & auto-complete immediately after Google OAuth redirect
+  useEffect(() => {
+    const handleSession = async (session: any) => {
+      if (!session?.user) {
+        setExistingUser(null);
+        return;
+      }
+      const userObj = {
+        id: session.user.id,
+        email: session.user.email || '',
+        fullName:
+          session.user.user_metadata?.full_name ||
+          session.user.user_metadata?.name ||
+          localStorage.getItem('myturn_pending_claim_name') ||
+          tenant?.professional_name ||
+          'Propietario'
+      };
+      setExistingUser(userObj);
+
+      // If the user just came back from clicking "Vincular con Google", auto-complete immediately!
+      const shouldAutoComplete = localStorage.getItem('myturn_claim_auto_complete') === claimToken;
+      if (shouldAutoComplete && tenant && !autoClaimAttemptedRef.current) {
+        autoClaimAttemptedRef.current = true;
+        setAutoCompletingGoogle(true);
+        setSubmitError(null);
+        try {
+          await finalizeClaimRpc(userObj.fullName, tenant.id);
+        } catch (err: any) {
+          console.error('Google auto-claim error:', err);
+          localStorage.removeItem('myturn_claim_auto_complete');
+          setSubmitError(err.message || 'No se pudo completar la vinculación con Google.');
+          setAutoCompletingGoogle(false);
+        }
+      }
+    };
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      handleSession(session);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      handleSession(session);
+    });
+
+    return () => subscription.unsubscribe();
+  }, [claimToken, tenant]);
+
+  const handleGoogleClaim = async () => {
+    if (!tenant) return;
+    setGoogleLoading(true);
+    setSubmitError(null);
+    try {
+      localStorage.setItem('myturn_pending_claim_token', claimToken);
+      localStorage.setItem('myturn_claim_auto_complete', claimToken);
+      localStorage.setItem('myturn_pending_claim_name', fullName || tenant.professional_name || '');
+      localStorage.setItem('myturn_last_view', 'barber');
+
+      const redirectBase =
+        window.location.hostname === 'localhost'
+          ? window.location.origin
+          : 'https://miturno.me';
+
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: `${redirectBase}/?claim=${encodeURIComponent(claimToken)}`,
+          queryParams: { prompt: 'select_account' }
+        }
+      });
+
+      if (oauthErr) throw oauthErr;
+    } catch (err: any) {
+      console.error('Google OAuth claim error:', err);
+      localStorage.removeItem('myturn_claim_auto_complete');
+      setSubmitError(err.message || 'No se pudo conectar con Google. Intenta con tu correo.');
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleClaimWithCurrentSession = async () => {
+    if (!tenant || !existingUser) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await finalizeClaimRpc(existingUser.fullName || fullName || tenant.professional_name || 'Propietario', tenant.id);
+    } catch (err: any) {
+      console.error('Existing session claim error:', err);
+      setSubmitError(err.message || 'Error al vincular el negocio con tu cuenta actual.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,7 +240,7 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
 
         if (authErr) {
           if (authErr.message.includes('already registered') || authErr.message.includes('User already registered')) {
-            setSubmitError('Este correo ya está registrado en Mi Turno. Cambia a "Iniciar Sesión" para vincular tu negocio.');
+            setSubmitError('Este correo ya está registrado en Mi Turno. Cambia a "Ya Tengo Cuenta" para vincular tu negocio.');
             setAuthMode('login');
             setSubmitting(false);
             return;
@@ -112,31 +263,7 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
         throw new Error('No se pudo verificar la sesión de usuario.');
       }
 
-      // 1. Atomically verify claim_token, link owner & consume token on the server
-      const { data: claimResult, error: claimRpcErr } = await supabase.rpc('claim_business_by_token', {
-        p_claim_token: claimToken,
-        p_full_name: fullName || 'Propietario'
-      });
-
-      if (claimRpcErr) {
-        throw new Error(claimRpcErr.message || 'No se pudo validar el enlace de vinculación.');
-      }
-
-      const claimedTenantId = (claimResult as any)?.tenant_id || tenant.id;
-
-      // 2. Set persistent view to barber dashboard
-      localStorage.setItem('myturn_last_view', 'barber');
-
-      // 3. Clean query params from URL
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.delete('claim');
-        window.history.replaceState({}, '', url.pathname + (url.searchParams.toString() ? '?' + url.searchParams.toString() : ''));
-      } catch (e) {
-        // Fallback
-      }
-
-      onSuccess(claimedTenantId);
+      await finalizeClaimRpc(fullName || tenant.professional_name || 'Propietario', tenant.id);
     } catch (err: any) {
       console.error('Claim submit error:', err);
       setSubmitError(err.message || 'Error al vincular el negocio.');
@@ -161,18 +288,24 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
       <div className="card animate-scale-in" style={{
         width: '100%',
         maxWidth: '480px',
-        padding: '2rem 1.75rem',
+        padding: '1.85rem 1.65rem',
         borderRadius: '24px',
         border: '1.5px solid rgba(245,158,11,0.3)',
         background: 'linear-gradient(180deg, rgba(24,24,27,0.98) 0%, rgba(10,10,10,0.98) 100%)',
-        boxShadow: '0 20px 50px rgba(0,0,0,0.6), 0 0 30px rgba(245,158,11,0.1)'
+        boxShadow: '0 20px 50px rgba(0,0,0,0.6), 0 0 30px rgba(245,158,11,0.1)',
+        maxHeight: '92vh',
+        overflowY: 'auto'
       }}>
-        {loading ? (
+        {loading || autoCompletingGoogle ? (
           <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
             <Loader2 className="animate-spin" size={36} color="var(--primary)" style={{ margin: '0 auto 1rem' }} />
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 800 }}>Verificando propuesta comercial...</h3>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 800 }}>
+              {autoCompletingGoogle ? 'Vinculando con tu cuenta de Google...' : 'Verificando propuesta comercial...'}
+            </h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.825rem', marginTop: '0.5rem' }}>
-              Cargando la configuración personalizada de tu negocio.
+              {autoCompletingGoogle
+                ? 'Estamos activando tu acceso como propietario y abriendo tu panel.'
+                : 'Cargando la configuración personalizada de tu negocio.'}
             </p>
           </div>
         ) : error ? (
@@ -196,14 +329,14 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
         ) : tenant ? (
           <div>
             {/* Header: Business Identity */}
-            <div style={{ textAlign: 'center', marginBottom: '1.75rem' }}>
-              <div style={{ position: 'relative', display: 'inline-block', marginBottom: '1rem' }}>
+            <div style={{ textAlign: 'center', marginBottom: '1.35rem' }}>
+              <div style={{ position: 'relative', display: 'inline-block', marginBottom: '0.85rem' }}>
                 <img
                   src={tenant.logo_url || tenant.logo || '/logo-myturn.png'}
                   alt={tenant.name}
                   style={{
-                    width: '80px',
-                    height: '80px',
+                    width: '76px',
+                    height: '76px',
                     borderRadius: '20px',
                     objectFit: 'cover',
                     border: '2px solid var(--primary)',
@@ -227,80 +360,33 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
                 </div>
               </div>
 
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(245,158,11,0.15)', color: 'var(--primary)', padding: '0.2rem 0.6rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 900, marginBottom: '0.5rem' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(245,158,11,0.15)', color: 'var(--primary)', padding: '0.2rem 0.6rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 900, marginBottom: '0.45rem' }}>
                 <ShieldCheck size={12} /> PROPUESTA PREPARADA
               </div>
 
-              <h2 style={{ fontSize: '1.5rem', fontWeight: 900, margin: 0, color: 'var(--text)' }}>
+              <h2 style={{ fontSize: '1.45rem', fontWeight: 900, margin: 0, color: 'var(--text)' }}>
                 {tenant.name}
               </h2>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.825rem', marginTop: '0.35rem', lineHeight: 1.4 }}>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '0.3rem', lineHeight: 1.4 }}>
                 {tenant.industry || 'Servicios'} • Plan {tenant.plan_id || 'Professional'}
               </p>
             </div>
 
             {/* Explanatory Message */}
             <div style={{
-              padding: '0.875rem 1rem',
+              padding: '0.8rem 0.95rem',
               background: 'rgba(255,255,255,0.03)',
               borderRadius: 'var(--radius-md)',
               border: '1px solid var(--border)',
-              marginBottom: '1.5rem',
+              marginBottom: '1.15rem',
               textAlign: 'center'
             }}>
-              <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text)', fontWeight: 600 }}>
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text)', fontWeight: 700 }}>
                 👋 ¡Tu negocio ya está configurado en Mi Turno!
               </p>
-              <p style={{ margin: '0.25rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Vincula tu correo electrónico para tomar el control como propietario y gestionar tu agenda y turnos.
+              <p style={{ margin: '0.22rem 0 0', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                Elige la opción más rápida para tomar el control como propietario.
               </p>
-            </div>
-
-            {/* Auth Mode Toggle */}
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: '0.35rem',
-              padding: '0.25rem',
-              background: 'var(--surface)',
-              borderRadius: 'var(--radius-md)',
-              marginBottom: '1.25rem',
-              border: '1px solid var(--border)'
-            }}>
-              <button
-                type="button"
-                onClick={() => setAuthMode('register')}
-                style={{
-                  padding: '0.5rem',
-                  fontSize: '0.775rem',
-                  fontWeight: 800,
-                  borderRadius: 'var(--radius-sm)',
-                  border: 'none',
-                  cursor: 'pointer',
-                  background: authMode === 'register' ? 'var(--primary)' : 'transparent',
-                  color: authMode === 'register' ? '#000' : 'var(--text-muted)',
-                  transition: 'all 0.2s'
-                }}
-              >
-                Crear Mi Cuenta
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('login')}
-                style={{
-                  padding: '0.5rem',
-                  fontSize: '0.775rem',
-                  fontWeight: 800,
-                  borderRadius: 'var(--radius-sm)',
-                  border: 'none',
-                  cursor: 'pointer',
-                  background: authMode === 'login' ? 'var(--primary)' : 'transparent',
-                  color: authMode === 'login' ? '#000' : 'var(--text-muted)',
-                  transition: 'all 0.2s'
-                }}
-              >
-                Ya Tengo Cuenta
-              </button>
             </div>
 
             {submitError && (
@@ -321,10 +407,122 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
               </div>
             )}
 
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+            {/* FAST TRACK: 1-Click Current Session (if already logged in) + Google OAuth */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginBottom: '1.15rem' }}>
+              {existingUser && existingUser.email && (
+                <button
+                  type="button"
+                  onClick={handleClaimWithCurrentSession}
+                  disabled={submitting || googleLoading}
+                  style={{
+                    width: '100%',
+                    padding: '0.88rem 1rem',
+                    borderRadius: '14px',
+                    border: '1.5px solid rgba(16,185,129,0.55)',
+                    background: 'rgba(16,185,129,0.14)',
+                    color: '#34d399',
+                    fontWeight: 800,
+                    fontSize: '0.84rem',
+                    cursor: submitting ? 'wait' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '0.5rem'
+                  }}
+                >
+                  {submitting ? <Loader2 className="animate-spin" size={17} /> : <CheckCircle2 size={17} />}
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    Vincular con {existingUser.email}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleGoogleClaim}
+                disabled={googleLoading || submitting}
+                style={{
+                  width: '100%',
+                  padding: '0.9rem 1rem',
+                  borderRadius: '14px',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  background: '#ffffff',
+                  color: '#111827',
+                  fontWeight: 800,
+                  fontSize: '0.9rem',
+                  cursor: googleLoading ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.65rem',
+                  boxShadow: '0 8px 22px -12px rgba(255,255,255,0.5)'
+                }}
+              >
+                {googleLoading ? <Loader2 className="animate-spin" size={18} color="#111827" /> : <GoogleGIcon size={18} />}
+                <span>{googleLoading ? 'Conectando con Google...' : 'Vincular rápido con Google'}</span>
+              </button>
+            </div>
+
+            {/* Clean Divider */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+              <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+              <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                o con correo y contraseña
+              </span>
+              <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+            </div>
+
+            {/* Auth Mode Toggle */}
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '0.35rem',
+              padding: '0.25rem',
+              background: 'var(--surface)',
+              borderRadius: 'var(--radius-md)',
+              marginBottom: '1rem',
+              border: '1px solid var(--border)'
+            }}>
+              <button
+                type="button"
+                onClick={() => setAuthMode('register')}
+                style={{
+                  padding: '0.48rem',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  borderRadius: 'var(--radius-sm)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: authMode === 'register' ? 'var(--primary)' : 'transparent',
+                  color: authMode === 'register' ? '#000' : 'var(--text-muted)',
+                  transition: 'all 0.2s'
+                }}
+              >
+                Crear Mi Cuenta
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthMode('login')}
+                style={{
+                  padding: '0.48rem',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  borderRadius: 'var(--radius-sm)',
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: authMode === 'login' ? 'var(--primary)' : 'transparent',
+                  color: authMode === 'login' ? '#000' : 'var(--text-muted)',
+                  transition: 'all 0.2s'
+                }}
+              >
+                Ya Tengo Cuenta
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
               {authMode === 'register' && (
                 <div>
-                  <label style={{ fontSize: '0.725rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                  <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.28rem' }}>
                     TU NOMBRE COMPLETO
                   </label>
                   <div style={{ position: 'relative' }}>
@@ -337,12 +535,12 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
                       onChange={(e) => setFullName(e.target.value)}
                       style={{
                         width: '100%',
-                        padding: '0.75rem 0.85rem 0.75rem 2.5rem',
+                        padding: '0.72rem 0.85rem 0.72rem 2.5rem',
                         background: 'var(--background)',
                         border: '1px solid var(--border)',
                         borderRadius: 'var(--radius-md)',
                         color: 'var(--text)',
-                        fontSize: '0.875rem'
+                        fontSize: '0.86rem'
                       }}
                     />
                   </div>
@@ -350,7 +548,7 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
               )}
 
               <div>
-                <label style={{ fontSize: '0.725rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.28rem' }}>
                   CORREO ELECTRÓNICO *
                 </label>
                 <div style={{ position: 'relative' }}>
@@ -363,19 +561,19 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
                     onChange={(e) => setEmail(e.target.value)}
                     style={{
                       width: '100%',
-                      padding: '0.75rem 0.85rem 0.75rem 2.5rem',
+                      padding: '0.72rem 0.85rem 0.72rem 2.5rem',
                       background: 'var(--background)',
                       border: '1px solid var(--border)',
                       borderRadius: 'var(--radius-md)',
                       color: 'var(--text)',
-                      fontSize: '0.875rem'
+                      fontSize: '0.86rem'
                     }}
                   />
                 </div>
               </div>
 
               <div>
-                <label style={{ fontSize: '0.725rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.28rem' }}>
                   CONTRASEÑA *
                 </label>
                 <div style={{ position: 'relative' }}>
@@ -389,12 +587,12 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
                     onChange={(e) => setPassword(e.target.value)}
                     style={{
                       width: '100%',
-                      padding: '0.75rem 0.85rem 0.75rem 2.5rem',
+                      padding: '0.72rem 0.85rem 0.72rem 2.5rem',
                       background: 'var(--background)',
                       border: '1px solid var(--border)',
                       borderRadius: 'var(--radius-md)',
                       color: 'var(--text)',
-                      fontSize: '0.875rem'
+                      fontSize: '0.86rem'
                     }}
                   />
                 </div>
@@ -402,14 +600,14 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || googleLoading}
                 className="btn btn-primary"
                 style={{
                   width: '100%',
-                  padding: '0.875rem',
-                  fontSize: '0.9rem',
+                  padding: '0.85rem',
+                  fontSize: '0.88rem',
                   fontWeight: 900,
-                  marginTop: '0.5rem',
+                  marginTop: '0.35rem',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -435,9 +633,9 @@ export const BusinessClaimModal: React.FC<BusinessClaimModalProps> = ({ claimTok
                   background: 'none',
                   border: 'none',
                   color: 'var(--text-muted)',
-                  fontSize: '0.775rem',
+                  fontSize: '0.76rem',
                   cursor: 'pointer',
-                  marginTop: '0.25rem',
+                  marginTop: '0.15rem',
                   textAlign: 'center'
                 }}
               >

@@ -667,7 +667,8 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             date_time: d.date_time,
             started_at: d.started_at,
             duration: svcs?.find(s => s.id === d.service_id)?.duration_minutes || 30,
-            source: d.source || 'online'
+            source: d.source || 'online',
+            acceptsEarlyAdvance: d.custom_form_responses?._time_mode === 'flexible'
           };
         });
 
@@ -1507,6 +1508,33 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                       {isInService ? 'Servicio en curso' : 'Reserva confirmada'}
                     </span>
                   </div>
+
+                  {!isInService && (
+                    <div
+                      style={{
+                        marginTop: '0.6rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '0.35rem',
+                        fontSize: '0.73rem',
+                        fontWeight: 600,
+                        color: apt?.acceptsEarlyAdvance ? '#34d399' : 'rgba(255,255,255,0.55)'
+                      }}
+                    >
+                      {apt?.acceptsEarlyAdvance ? (
+                        <>
+                          <Zap size={12} color="#34d399" />
+                          <span>Se ajusta si se libera espacio antes</span>
+                        </>
+                      ) : (
+                        <>
+                          <Clock size={12} color="rgba(255,255,255,0.55)" />
+                          <span>Hora exacta respetada</span>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -1515,11 +1543,35 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             targetDateTime={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
               const apt = queueItems.find(q => q.id === myId);
-              if (apt?.active) {
+              if (!apt) return null;
+              if (apt.active) {
                 const startTime = apt.started_at ? new Date(apt.started_at).getTime() : Date.now();
                 return new Date(startTime + (apt.duration || 30) * 60000);
               }
-              return apt?.date_time || null;
+              const scheduledMs = apt.date_time ? new Date(apt.date_time).getTime() : NaN;
+              const isTodayApt = apt.date_time ? getLocalDateStr(new Date(apt.date_time)) === getLocalDateStr() : false;
+
+              if (apt.acceptsEarlyAdvance && isTodayApt && !isNaN(scheduledMs)) {
+                const scopedQueue = apt.staff_id
+                  ? queueItems.filter(q => !q.staff_id || q.staff_id === apt.staff_id)
+                  : queueItems;
+                const scopedIdx = scopedQueue.findIndex(q => q.id === myId);
+                const myDateStr = getLocalDateStr(new Date(apt.date_time));
+                const queueWaitMs = (scopedIdx > 0 ? scopedQueue.slice(0, scopedIdx) : []).reduce((acc, item) => {
+                  const itemDateStr = item.date_time ? getLocalDateStr(new Date(item.date_time)) : getLocalDateStr();
+                  if (itemDateStr !== myDateStr) return acc;
+                  const baseMs = (item.duration || 30) * 60000;
+                  if (item.active && item.started_at) {
+                    const elapsedMs = Date.now() - new Date(item.started_at).getTime();
+                    return acc + Math.max(0, baseMs - elapsedMs);
+                  }
+                  return acc + baseMs;
+                }, 0);
+                const earlyTargetMs = Date.now() + queueWaitMs;
+                return new Date(Math.min(scheduledMs, earlyTargetMs));
+              }
+
+              return apt.date_time || null;
             })()}
             startedAt={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
@@ -1567,6 +1619,11 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                 const scheduledDate = new Date(apt.date_time);
                 const now = new Date();
                 const timeUntilScheduled = Math.max(0, Math.floor((scheduledDate.getTime() - now.getTime()) / 60000));
+                const isTodayApt = getLocalDateStr(scheduledDate) === getLocalDateStr();
+
+                if (apt.acceptsEarlyAdvance && isTodayApt) {
+                  return Math.min(adjustedQueueWait, timeUntilScheduled);
+                }
                 
                 return Math.max(adjustedQueueWait, timeUntilScheduled);
               }

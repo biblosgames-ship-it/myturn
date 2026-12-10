@@ -260,18 +260,31 @@ const AgendaCalendarView: React.FC<{
                       <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: '1.4' }}><span style={{ fontWeight: 800, color: 'var(--text)' }}>Notas:</span> {apt.adminNotes}</p>
                     </div>
                   )}
-                  {apt.customFormResponses && Object.keys(apt.customFormResponses).length > 0 && (
-                    <div style={{ marginTop: '0.25rem', padding: '0.75rem', background: 'rgba(245,158,11,0.05)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--primary)' }}>
-                      <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase' }}>Detalles del Formulario:</p>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                        {Object.entries(apt.customFormResponses).map(([key, val]) => (
-                          <div key={key} style={{ fontSize: '0.8rem', color: 'var(--text)' }}>
-                            <span style={{ fontWeight: 700, opacity: 0.7 }}>Campo:</span> {val || 'Sin respuesta'}
-                          </div>
-                        ))}
-                      </div>
+                  {apt.customFormResponses?._time_mode === 'flexible' && (
+                    <div style={{ marginTop: '0.2rem' }}>
+                      <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#34d399', background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.35)', padding: '0.18rem 0.55rem', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}>
+                        ⚡ Acepta adelanto si se libera espacio
+                      </span>
                     </div>
                   )}
+                  {(() => {
+                    const visibleEntries = apt.customFormResponses
+                      ? Object.entries(apt.customFormResponses).filter(([k]) => !k.startsWith('_'))
+                      : [];
+                    if (visibleEntries.length === 0) return null;
+                    return (
+                      <div style={{ marginTop: '0.25rem', padding: '0.75rem', background: 'rgba(245,158,11,0.05)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--primary)' }}>
+                        <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase' }}>Detalles del Formulario:</p>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                          {visibleEntries.map(([key, val]) => (
+                            <div key={key} style={{ fontSize: '0.8rem', color: 'var(--text)' }}>
+                              <span style={{ fontWeight: 700, opacity: 0.7 }}>Campo:</span> {val || 'Sin respuesta'}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
@@ -3258,6 +3271,11 @@ const getPlanCapabilities = (planName: string) => {
                           </h4>
                           {isCancelled && <span style={{ fontSize: '0.55rem', background: '#ef4444', color: 'white', padding: '0.05rem 0.3rem', borderRadius: '4px', fontWeight: 900 }}>CANCELADO</span>}
                           {apt.status === 'attending' && <span style={{ fontSize: '0.55rem', background: 'var(--primary)', color: 'black', padding: '0.05rem 0.3rem', borderRadius: '4px', fontWeight: 900 }}>ATENDIENDO</span>}
+                          {!isCancelled && apt.status === 'waiting' && apt.customFormResponses?._time_mode === 'flexible' && (
+                            <span style={{ fontSize: '0.55rem', background: 'rgba(16,185,129,0.16)', color: '#34d399', border: '1px solid rgba(16,185,129,0.35)', padding: '0.06rem 0.35rem', borderRadius: '999px', fontWeight: 900 }}>
+                              ⚡ ADELANTO
+                            </span>
+                          )}
                         </div>
                         <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', margin: 0 }}>
                           {apt.service} {apt.staffId && `• ${staff.find(s => s.id === apt.staffId)?.name || '...'}`} • <span style={{ color: 'var(--primary)', fontWeight: 800 }}>{apt.time}</span>
