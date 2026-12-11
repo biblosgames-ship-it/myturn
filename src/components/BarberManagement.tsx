@@ -89,7 +89,7 @@ interface Service {
 interface CustomField {
   id: string;
   label: string;
-  type: 'text' | 'number' | 'textarea';
+  type: 'text' | 'number' | 'textarea' | 'file';
   required: boolean;
 }
 
@@ -1352,20 +1352,75 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
           </div>
         ) : activeTab === 'form' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <div style={{ padding: '1.5rem', background: 'rgba(245,158,11,0.05)', borderRadius: 'var(--radius-md)', border: '1px solid var(--primary)', marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ padding: '1.5rem', background: 'rgba(245,158,11,0.05)', borderRadius: 'var(--radius-md)', border: '1px solid var(--primary)', marginBottom: '0.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
                 <div>
-                  <h4 style={{ fontSize: '1rem', fontWeight: 800 }}>Habilitar Formulario Personalizado</h4>
-                  <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                    Solicita información adicional a tus clientes al momento de reservar.
+                  <h4 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Habilitar Formulario Personalizado</h4>
+                  <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginTop: '0.25rem', marginBottom: 0 }}>
+                    Solicita información adicional, instrucciones o archivos (PDF, JPG, Word) al momento de reservar. Los detalles se abren automáticamente en el chat del pedido.
                   </p>
                 </div>
                 <input 
                   type="checkbox" 
                   checked={brand.enableCustomForm}
                   onChange={(e) => setBrand({...brand, enableCustomForm: e.target.checked})}
-                  style={{ width: '24px', height: '24px', cursor: 'pointer' }}
+                  style={{ width: '24px', height: '24px', cursor: 'pointer', flexShrink: 0 }}
                 />
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', paddingTop: '0.75rem', borderTop: '1px dashed rgba(245,158,11,0.3)' }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  ¿Tienes papelería o impresiones a domicilio? Carga la plantilla lista (archivos PDF/JPG/Word que se borran a las 24h + instrucciones + entrega).
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const printTemplate: CustomField[] = [
+                      {
+                        id: 'print_files',
+                        label: 'Sube tus archivos a imprimir (PDF, JPG o Word)',
+                        type: 'file',
+                        required: true,
+                      },
+                      {
+                        id: 'print_instructions',
+                        label: 'Describe cómo quieres tu impresión (color/B&N, copias, tamaño, anillado...)',
+                        type: 'textarea',
+                        required: true,
+                      },
+                      {
+                        id: 'delivery_mode',
+                        label: '¿Retiro en local o Envío a domicilio?',
+                        type: 'text',
+                        required: true,
+                      },
+                      {
+                        id: 'delivery_address',
+                        label: 'Dirección de entrega y WhatsApp (si es a domicilio)',
+                        type: 'textarea',
+                        required: false,
+                      },
+                    ];
+                    setBrand({
+                      ...brand,
+                      enableCustomForm: true,
+                      customFormConfig: printTemplate,
+                    });
+                  }}
+                  style={{
+                    padding: '0.5rem 0.9rem',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(245,158,11,0.5)',
+                    background: 'rgba(245,158,11,0.14)',
+                    color: 'var(--primary)',
+                    fontSize: '0.78rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  🖨️ Usar Plantilla Papelería / Impresiones
+                </button>
               </div>
             </div>
 
@@ -1416,6 +1471,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                           <option value="text">Texto Corto</option>
                           <option value="textarea">Texto Largo</option>
                           <option value="number">Número</option>
+                          <option value="file">Archivo (PDF, JPG, Word • 24h)</option>
                         </select>
                         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
                           <input 

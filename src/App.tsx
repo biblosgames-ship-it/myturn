@@ -3,6 +3,7 @@ import { User, LayoutDashboard, Menu, X, Phone, LogOut, Loader2, Sparkles, Rocke
 import { ClientView } from './components/ClientView';
 import { ClientAuth } from './components/ClientAuth';
 import { BarberAuth } from './components/BarberAuth';
+import { PwaInstallBanner, isAppInstalledStandalone } from './components/PwaInstallBanner';
 import { supabase } from './lib/supabase';
 import { isGlobalAdminEmail } from './lib/adminConfig';
 
@@ -81,6 +82,7 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [showInstallBanner, setShowInstallBanner] = useState(false);
+  const [showInstallGuideModal, setShowInstallGuideModal] = useState(false);
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
   const [user, setUser] = useState<any>(null);
   const [showClientAuthModal, setShowClientAuthModal] = useState(false);
@@ -120,7 +122,11 @@ function App() {
   }, []);
 
   const handleInstall = async () => {
-    if (!installPrompt) return;
+    if (!installPrompt) {
+      setShowInstallGuideModal(true);
+      setIsMenuOpen(false);
+      return;
+    }
     installPrompt.prompt();
     const { outcome } = await installPrompt.userChoice;
     if (outcome === 'accepted') {
@@ -748,7 +754,7 @@ function App() {
               <button className="btn btn-primary" style={{ padding: '1rem', justifyContent: 'center', fontSize: '1rem' }} onClick={() => { setTenant(null); handleSetView('client'); setIsMenuOpen(false); }}>
                 📅 VER NEGOCIOS Y AGENDAR
               </button>
-              {showInstallBanner && (
+              {!isAppInstalledStandalone() && (
                 <button className="btn btn-outline" style={{ padding: '1rem', justifyContent: 'center', color: 'var(--primary)', borderColor: 'var(--primary)' }} onClick={handleInstall}>
                   📲 INSTALAR APLICACIÓN
                 </button>
@@ -944,6 +950,12 @@ function App() {
           </div>
         </div>
       )}
+      <PwaInstallBanner
+        installPrompt={installPrompt}
+        onTriggerNativeInstall={handleInstall}
+        guideOpenExternal={showInstallGuideModal}
+        onCloseGuideExternal={() => setShowInstallGuideModal(false)}
+      />
     </div>
   );
 }

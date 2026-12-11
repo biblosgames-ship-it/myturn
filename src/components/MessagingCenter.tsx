@@ -4,6 +4,7 @@ import {
   MessageCircle, Rocket, User, CheckCircle2
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { ChatMessageContent } from './ChatMessageContent';
 
 const RichTextEditor: React.FC<{ 
   value: string, 
@@ -378,7 +379,7 @@ export const MessagingCenter: React.FC<{ tenantId: string }> = ({ tenantId }) =>
                       direction: 'ltr',
                       textAlign: 'left'
                     }}>
-                      {m.content}
+                      <ChatMessageContent content={m.content} isOnPrimaryBg={!m.is_from_client} />
                     </div>
                     <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: '0.4rem', textAlign: m.is_from_client ? 'left' : 'right' }}>
                       {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

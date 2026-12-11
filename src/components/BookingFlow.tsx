@@ -1,8 +1,17 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Upload, MessageCircle, FileText, Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatServicePrice } from '../lib/priceUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
+import {
+  ACCEPTED_ORDER_FILE_ACCEPT,
+  OrderFileAttachment,
+  encodeChatFileToken,
+  formatFileSize,
+  getFileBadgeInfo,
+  linkAttachmentsToAppointment,
+  uploadOrderFile,
+} from '../lib/orderFilesUtils';
 
 interface Service {
   id: string;
@@ -23,10 +32,11 @@ const getTodayStr = () => {
 export const BookingFlow: React.FC<{ 
   onClose: () => void, 
   onSuccess: () => void,
+  onOpenChat?: () => void,
   tenantId: string, 
   sessionId: string,
   queueInfo: { wait: number, clients: number, nextTurn: number } 
-}> = ({ onClose, onSuccess, tenantId, sessionId, queueInfo }) => {
+}> = ({ onClose, onSuccess, onOpenChat, tenantId, sessionId, queueInfo }) => {
   const [step, setStep] = useState(1);
   const [isTransitioning, setIsTransitioning] = useState(false);
   
@@ -53,7 +63,39 @@ export const BookingFlow: React.FC<{
   const [enableCustomForm, setEnableCustomForm] = useState(false);
   const [customFormConfig, setCustomFormConfig] = useState<any[]>([]);
   const [formResponses, setFormResponses] = useState<Record<string, string>>({});
+  const [uploadedFilesByField, setUploadedFilesByField] = useState<Record<string, OrderFileAttachment[]>>({});
+  const [uploadingFieldId, setUploadingFieldId] = useState<string | null>(null);
+  const [fileUploadError, setFileUploadError] = useState<string | null>(null);
+  const [orderChatStarted, setOrderChatStarted] = useState(false);
   const [businessInfo, setBusinessInfo] = useState<{ name: string; address: string }>({ name: 'Mi Turno', address: '' });
+
+  const handleUploadFieldFiles = async (fieldId: string, fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setUploadingFieldId(fieldId);
+    setFileUploadError(null);
+    try {
+      const newlyUploaded: OrderFileAttachment[] = [];
+      for (const file of Array.from(fileList)) {
+        const uploaded = await uploadOrderFile(file, tenantId, sessionId);
+        newlyUploaded.push(uploaded);
+      }
+      setUploadedFilesByField((prev) => ({
+        ...prev,
+        [fieldId]: [...(prev[fieldId] || []), ...newlyUploaded],
+      }));
+    } catch (err: any) {
+      setFileUploadError(err?.message || 'Error al subir archivo.');
+    } finally {
+      setUploadingFieldId(null);
+    }
+  };
+
+  const handleRemoveFieldFile = (fieldId: string, path: string) => {
+    setUploadedFilesByField((prev) => ({
+      ...prev,
+      [fieldId]: (prev[fieldId] || []).filter((f) => f.path !== path),
+    }));
+  };
 
   // Compute slot interval dynamically from average service duration.
   // Falls back to 30 min if no services loaded yet.
@@ -333,10 +375,16 @@ export const BookingFlow: React.FC<{
       return;
     }
     
-    // Check required custom fields
+    // Check required custom fields (including uploaded files)
     if (enableCustomForm) {
       for (const field of customFormConfig) {
-        if (field.required && !formResponses[field.id]?.trim()) {
+        if (field.type === 'file') {
+          const filesForField = uploadedFilesByField[field.id] || [];
+          if (field.required && filesForField.length === 0) {
+            alert(`Por favor, sube al menos un archivo en: ${field.label}`);
+            return;
+          }
+        } else if (field.required && !formResponses[field.id]?.trim()) {
           alert(`Por favor, completa el campo: ${field.label}`);
           return;
         }
@@ -398,6 +446,12 @@ export const BookingFlow: React.FC<{
         // Use local ISO format: YYYY-MM-DDTHH:mm:00
         const aptDate = new Date(`${selectedDate}T${selectedTime}:00`);
 
+        const allUploadedFiles: OrderFileAttachment[] = Object.values(uploadedFilesByField).flat();
+        const fieldLabelsMap: Record<string, string> = {};
+        customFormConfig.forEach((f) => {
+          fieldLabelsMap[f.id] = f.label;
+        });
+
         // 2. Insert the appointment
         const { data, error } = await supabase.from('appointments').insert({
           tenant_id: tenantId,
@@ -411,13 +465,50 @@ export const BookingFlow: React.FC<{
           station_id: selectedService.station_id || null,
           custom_form_responses: {
             ...formResponses,
-            _time_mode: timePreference
+            _time_mode: timePreference,
+            _field_labels: fieldLabelsMap,
+            ...(allUploadedFiles.length > 0 ? { _files: allUploadedFiles } : {})
           }
         }).select('id').single();
 
         if (data?.id) {
           console.log("CITA CREADA EXITOSAMENTE - ID:", data.id);
           localStorage.setItem(`myturn_active_appointment_id_${tenantId}`, data.id);
+
+          // Link uploaded temporary files (24h TTL) to this appointment
+          if (allUploadedFiles.length > 0) {
+            await linkAttachmentsToAppointment(
+              allUploadedFiles.map((f) => f.path),
+              data.id
+            );
+          }
+
+          // Auto-start order conversation in live chat if client filled instructions or uploaded files
+          const filledTextLines = customFormConfig
+            .filter((f) => f.type !== 'file' && formResponses[f.id]?.trim())
+            .map((f) => `• ${f.label}: ${formResponses[f.id].trim()}`);
+
+          if (filledTextLines.length > 0 || allUploadedFiles.length > 0) {
+            const chatParts: string[] = [
+              `📋 Nuevo pedido: ${selectedService.name} (${selectedDate} ${selectedTime})`,
+              ...filledTextLines,
+              ...allUploadedFiles.map((att) => encodeChatFileToken(att)),
+            ];
+            try {
+              await supabase.from('messages').insert({
+                tenant_id: tenantId,
+                session_id: sessionId,
+                customer_name: clientName.trim() || 'Cliente',
+                content: chatParts.join('\n'),
+                is_from_client: true,
+                is_read: false,
+              });
+              setOrderChatStarted(true);
+            } catch (chatErr) {
+              console.warn('No se pudo iniciar el chat del pedido:', chatErr);
+            }
+          }
+
           setStep(6);
         } else {
           throw new Error("No se pudo generar el turno.");
@@ -1109,29 +1200,134 @@ export const BookingFlow: React.FC<{
 
               {enableCustomForm && customFormConfig.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', textAlign: 'left', marginBottom: '1.5rem' }}>
-                  {customFormConfig.map((field) => (
-                    <div key={field.id}>
-                      <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
-                        {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
-                      </label>
-                      {field.type === 'textarea' ? (
-                        <textarea 
-                          value={formResponses[field.id] || ''}
-                          onChange={(e) => setFormResponses({...formResponses, [field.id]: e.target.value})}
-                          placeholder="Escribe aquí..."
-                          style={{ width: '100%', padding: '0.8rem', borderRadius: 'var(--radius-md)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '1rem', minHeight: '80px', resize: 'vertical' }}
-                        />
-                      ) : (
-                        <input 
-                          type={field.type === 'number' ? 'number' : 'text'}
-                          value={formResponses[field.id] || ''}
-                          onChange={(e) => setFormResponses({...formResponses, [field.id]: e.target.value})}
-                          placeholder={field.type === 'number' ? '0' : 'Escribe aquí...'}
-                          style={{ width: '100%', padding: '0.8rem', borderRadius: 'var(--radius-md)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '1rem' }}
-                        />
-                      )}
+                  {fileUploadError && (
+                    <div style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', fontSize: '0.78rem', fontWeight: 700 }}>
+                      {fileUploadError}
                     </div>
-                  ))}
+                  )}
+                  {customFormConfig.map((field) => {
+                    if (field.type === 'file') {
+                      const filesForField = uploadedFilesByField[field.id] || [];
+                      const isUploadingThis = uploadingFieldId === field.id;
+                      return (
+                        <div key={field.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', textTransform: 'uppercase' }}>
+                            {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
+                          </label>
+                          <label
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '0.45rem',
+                              padding: '1.1rem 0.9rem',
+                              borderRadius: 'var(--radius-md)',
+                              border: '1.5px dashed rgba(245,158,11,0.45)',
+                              background: 'rgba(245,158,11,0.05)',
+                              cursor: isUploadingThis ? 'wait' : 'pointer',
+                              textAlign: 'center',
+                            }}
+                          >
+                            <Upload size={22} color="var(--primary)" />
+                            <div style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--text)' }}>
+                              {isUploadingThis ? 'Subiendo archivo...' : 'Toca aquí para subir PDF, JPG, PNG o Word'}
+                            </div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                              Máx. 15 MB por archivo • Puedes seleccionar varios archivos
+                            </div>
+                            <div style={{ fontSize: '0.68rem', color: '#34d399', fontWeight: 700, background: 'rgba(16,185,129,0.12)', padding: '0.18rem 0.55rem', borderRadius: '999px' }}>
+                              🔒 Se borran automáticamente a las 24 horas
+                            </div>
+                            <input
+                              type="file"
+                              multiple
+                              accept={ACCEPTED_ORDER_FILE_ACCEPT}
+                              disabled={isUploadingThis}
+                              onChange={(e) => {
+                                handleUploadFieldFiles(field.id, e.target.files);
+                                e.target.value = '';
+                              }}
+                              style={{ display: 'none' }}
+                            />
+                          </label>
+
+                          {filesForField.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                              {filesForField.map((att) => {
+                                const badge = getFileBadgeInfo(att.name);
+                                return (
+                                  <div
+                                    key={att.path}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      gap: '0.5rem',
+                                      padding: '0.5rem 0.7rem',
+                                      borderRadius: '10px',
+                                      background: 'var(--background)',
+                                      border: '1px solid var(--border)',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, flex: 1 }}>
+                                      <span style={{ fontSize: '0.62rem', fontWeight: 900, padding: '0.18rem 0.4rem', borderRadius: '6px', background: badge.bg, color: badge.color, flexShrink: 0 }}>
+                                        {badge.label}
+                                      </span>
+                                      <div style={{ minWidth: 0, flex: 1 }}>
+                                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                          {att.name}
+                                        </div>
+                                        <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>
+                                          {formatFileSize(att.size)} • Disponible 24h
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveFieldFile(field.id, att.path)}
+                                      style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.2rem' }}
+                                      title="Quitar archivo"
+                                    >
+                                      <Trash2 size={15} />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={field.id}>
+                        <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
+                          {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
+                        </label>
+                        {field.type === 'textarea' ? (
+                          <textarea 
+                            value={formResponses[field.id] || ''}
+                            onChange={(e) => setFormResponses({...formResponses, [field.id]: e.target.value})}
+                            placeholder="Describe los detalles (también podrás aclararlo por chat)..."
+                            style={{ width: '100%', padding: '0.8rem', borderRadius: 'var(--radius-md)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.95rem', minHeight: '85px', resize: 'vertical' }}
+                          />
+                        ) : (
+                          <input 
+                            type={field.type === 'number' ? 'number' : 'text'}
+                            value={formResponses[field.id] || ''}
+                            onChange={(e) => setFormResponses({...formResponses, [field.id]: e.target.value})}
+                            placeholder={field.type === 'number' ? '0' : 'Escribe aquí...'}
+                            style={{ width: '100%', padding: '0.8rem', borderRadius: 'var(--radius-md)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.95rem' }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(255,255,255,0.03)', padding: '0.55rem 0.75rem', borderRadius: '10px', border: '1px solid var(--border)' }}>
+                    <MessageCircle size={14} color="var(--primary)" style={{ flexShrink: 0 }} />
+                    <span>Tus detalles y archivos se enviarán al <strong>chat directo del negocio</strong> por si necesitan confirmar algo contigo.</span>
+                  </div>
                 </div>
               )}
             </div>
@@ -1233,13 +1429,28 @@ export const BookingFlow: React.FC<{
               Continuar
             </button>
           ) : step === 6 ? (
-            <button 
-              className="btn btn-success" 
-              style={{ width: '100%', padding: '1rem', fontWeight: 800 }}
-              onClick={onSuccess}
-            >
-              {selectedDate === getTodayStr() ? 'Ver mi Turno en Vivo' : 'Ir a mis Reservas'}
-            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              {onOpenChat && orderChatStarted && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: '100%', padding: '0.9rem', fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem' }}
+                  onClick={() => {
+                    onSuccess();
+                    onOpenChat();
+                  }}
+                >
+                  <MessageCircle size={18} /> Abrir Chat del Pedido (Aclarar / Enviar archivos)
+                </button>
+              )}
+              <button 
+                className="btn btn-success" 
+                style={{ width: '100%', padding: '1rem', fontWeight: 800 }}
+                onClick={onSuccess}
+              >
+                {selectedDate === getTodayStr() ? 'Ver mi Turno en Vivo' : 'Ir a mis Reservas'}
+              </button>
+            </div>
           ) : null}
         </div>
       </div>

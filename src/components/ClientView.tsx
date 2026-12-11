@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, Star, Clock, MapPin, Calendar, Bell, ArrowRight, Share2, History, MessageSquare, Award, CheckCircle, CheckCircle2, LayoutGrid, X, Plus, Send, Link2Off, Scissors, Heart, Activity, Coffee, Car, Smartphone, Zap, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Loader2, ExternalLink, Megaphone } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Star, Clock, MapPin, Calendar, Bell, ArrowRight, Share2, History, MessageSquare, Award, CheckCircle, CheckCircle2, LayoutGrid, X, Plus, Send, Link2Off, Scissors, Heart, Activity, Coffee, Car, Smartphone, Zap, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Loader2, ExternalLink, Megaphone, Paperclip } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
+import { ChatMessageContent } from './ChatMessageContent';
 import { getBusinessHoursInfo } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
 import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
+import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, uploadOrderFile } from '../lib/orderFilesUtils';
 
 // Helper to get local date in YYYY-MM-DD format
 const getLocalDateStr = (d?: Date) => {
@@ -159,6 +161,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const [showChat, setShowChat] = useState(false);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [isUploadingChatFile, setIsUploadingChatFile] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [sessionId] = useState(() => {
     let id = localStorage.getItem('myturn_chat_session_id');
@@ -235,6 +238,32 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
       console.error('Send message error:', error);
       alert('Error enviando mensaje: ' + error.message);
       setChatInput(msg);
+    }
+  };
+
+  const handleChatFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !dbBusiness?.id) return;
+    setIsUploadingChatFile(true);
+    try {
+      const uploaded = await uploadOrderFile(file, dbBusiness.id, sessionId);
+      const token = encodeChatFileToken(uploaded);
+      const caption = chatInput.trim();
+      const content = caption ? `${caption}\n${token}` : `📎 Archivo adjunto (se borra en 24h):\n${token}`;
+      setChatInput('');
+      const { error } = await supabase.from('messages').insert({
+        tenant_id: dbBusiness.id,
+        session_id: sessionId,
+        customer_name: (linkData.name || 'Cliente').split(' (')[0],
+        content,
+        is_from_client: true,
+      });
+      if (error) throw error;
+    } catch (err: any) {
+      alert(err?.message || 'No se pudo subir el archivo.');
+    } finally {
+      setIsUploadingChatFile(false);
     }
   };
 
@@ -864,6 +893,12 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           sessionId={sessionId}
           queueInfo={queueInfo}
           onClose={() => setShowBooking(false)} 
+          onOpenChat={() => {
+            setShowBooking(false);
+            setShowChat(true);
+            setUnreadCount(0);
+            localStorage.setItem('myturn_chat_last_seen', new Date().toISOString());
+          }}
           onSuccess={async () => {
             setShowBooking(false);
             setHasAppointment(true);
@@ -1173,7 +1208,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                           {m.is_broadcast ? (
                             <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content }} />
                           ) : (
-                            m.content
+                            <ChatMessageContent content={m.content} isOnPrimaryBg={Boolean(m.is_from_client)} />
                           )}
                         </div>
                       </div>
@@ -1181,19 +1216,44 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   )}
                 </div>
 
-                <div style={{ padding: '0.75rem', borderTop: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', gap: '0.5rem' }}>
+                <div style={{ padding: '0.75rem', borderTop: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+                  <label
+                    title="Adjuntar PDF, JPG, PNG o Word (se borra automáticamente en 24h)"
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '50%',
+                      background: 'var(--background)',
+                      border: '1px solid var(--border)',
+                      color: isUploadingChatFile ? 'var(--primary)' : 'var(--text-muted)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: isUploadingChatFile ? 'wait' : 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {isUploadingChatFile ? <Loader2 size={15} className="animate-spin" /> : <Paperclip size={16} />}
+                    <input
+                      type="file"
+                      accept={ACCEPTED_ORDER_FILE_ACCEPT}
+                      disabled={isUploadingChatFile}
+                      onChange={handleChatFileUpload}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
                   <input 
                     type="text" 
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     onKeyPress={(e) => e.key === 'Enter' && sendMessage()}
-                    placeholder="Escribe aquí..."
-                    style={{ flex: 1, padding: '0.6rem 1rem', borderRadius: 'var(--radius-full)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.85rem' }}
+                    placeholder={isUploadingChatFile ? 'Subiendo archivo...' : 'Escribe o adjunta PDF/Word/JPG...'}
+                    style={{ flex: 1, minWidth: 0, padding: '0.6rem 0.9rem', borderRadius: 'var(--radius-full)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.84rem' }}
                   />
                   <button 
                     onClick={sendMessage}
-                    disabled={!chatInput.trim()}
-                    style={{ width: '36px', height: '36px', borderRadius: '50%', background: 'var(--primary)', color: 'black', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    disabled={!chatInput.trim() || isUploadingChatFile}
+                    style={{ width: '36px', height: '36px', borderRadius: '50%', background: 'var(--primary)', color: 'black', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
                   >
                     <Send size={16} />
                   </button>

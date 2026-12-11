@@ -8,12 +8,12 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['logo-myturn.png'],
+      includeAssets: ['logo-myturn.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       workbox: {
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
-        navigateFallbackDenylist: [/^\/assets\//]
+        navigateFallbackDenylist: [/^\/assets\//, /^\/api\//]
       },
       manifest: {
         name: "Mi Turno",
@@ -30,13 +30,19 @@ export default defineConfig({
         categories: ["business", "productivity"],
         icons: [
           {
-            src: "/logo-myturn.png",
+            src: "/pwa-192x192.png",
             sizes: "192x192",
             type: "image/png",
             purpose: "any"
           },
           {
-            src: "/logo-myturn.png",
+            src: "/pwa-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any"
+          },
+          {
+            src: "/pwa-512x512.png",
             sizes: "512x512",
             type: "image/png",
             purpose: "maskable"

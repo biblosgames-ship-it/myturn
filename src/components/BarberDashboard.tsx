@@ -15,8 +15,17 @@ import jsPDF from 'jspdf';
 import { AnalyticChart } from './ui/AnalyticChart';
 import { PricingPlans } from './PricingPlans';
 import { BankAccountsSharePanel } from './BankAccountsSharePanel';
+import { ChatMessageContent } from './ChatMessageContent';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
+import {
+  cleanupExpiredOrderFiles,
+  extractFilesFromFormResponses,
+  formatFileSize,
+  formatRemainingTime,
+  getFileBadgeInfo,
+  isAttachmentExpired,
+} from '../lib/orderFilesUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 import { MessageCircle, Play, Check, X, TrendingUp, LayoutDashboard, Settings, Share2, Copy, QrCode, Plus, Calendar, Package, Wallet, Users, Clock, Scissors, ChevronRight, Search, CheckCircle2, Pause, AlertCircle, LogOut, Printer, HelpCircle, MoreVertical, CreditCard, Shield, ShieldAlert, Lock, User, BarChart2, FileText, Download, Edit, Trash2, LifeBuoy, Send, Building, Layers, Bell, BellOff, Rocket, Star, Crown, Zap, Sparkles, ShoppingBag, Phone } from 'lucide-react';
 
@@ -277,17 +286,45 @@ const AgendaCalendarView: React.FC<{
                     const visibleEntries = apt.customFormResponses
                       ? Object.entries(apt.customFormResponses).filter(([k]) => !k.startsWith('_'))
                       : [];
-                    if (visibleEntries.length === 0) return null;
+                    const fieldLabels = (apt.customFormResponses?._field_labels || {}) as Record<string, string>;
+                    const uploadedFiles = extractFilesFromFormResponses(apt.customFormResponses);
+                    if (visibleEntries.length === 0 && uploadedFiles.length === 0) return null;
                     return (
-                      <div style={{ marginTop: '0.25rem', padding: '0.75rem', background: 'rgba(245,158,11,0.05)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--primary)' }}>
-                        <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase' }}>Detalles del Formulario:</p>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                          {visibleEntries.map(([key, val]) => (
-                            <div key={key} style={{ fontSize: '0.8rem', color: 'var(--text)' }}>
-                              <span style={{ fontWeight: 700, opacity: 0.7 }}>Campo:</span> {val || 'Sin respuesta'}
-                            </div>
-                          ))}
-                        </div>
+                      <div style={{ marginTop: '0.25rem', padding: '0.75rem', background: 'rgba(245,158,11,0.05)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--primary)', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        <p style={{ margin: 0, fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase' }}>Detalles del Pedido / Formulario:</p>
+                        {visibleEntries.map(([key, val]) => (
+                          <div key={key} style={{ fontSize: '0.8rem', color: 'var(--text)', whiteSpace: 'pre-wrap' }}>
+                            <span style={{ fontWeight: 700, opacity: 0.75 }}>{fieldLabels[key] || 'Detalle'}:</span> {String(val || 'Sin respuesta')}
+                          </div>
+                        ))}
+                        {uploadedFiles.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.2rem' }}>
+                            {uploadedFiles.map((f, fIdx) => {
+                              const expired = isAttachmentExpired(f);
+                              const badge = getFileBadgeInfo(f.name);
+                              return (
+                                <div key={f.path || fIdx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', padding: '0.45rem 0.6rem', borderRadius: '8px', background: 'var(--background)', border: '1px solid var(--border)' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0, flex: 1 }}>
+                                    <span style={{ fontSize: '0.6rem', fontWeight: 900, padding: '0.15rem 0.35rem', borderRadius: '5px', background: badge.bg, color: badge.color, flexShrink: 0 }}>{badge.label}</span>
+                                    <div style={{ minWidth: 0, flex: 1 }}>
+                                      <div style={{ fontSize: '0.75rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</div>
+                                      <div style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                                        {f.size > 0 ? `${formatFileSize(f.size)} • ` : ''}{expired ? 'Eliminado automáticamente (24h)' : formatRemainingTime(f.expiresAt)}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  {!expired ? (
+                                    <a href={f.url} target="_blank" rel="noopener noreferrer" style={{ padding: '0.28rem 0.55rem', borderRadius: '6px', background: 'var(--primary)', color: '#09090b', fontSize: '0.68rem', fontWeight: 800, textDecoration: 'none', flexShrink: 0 }}>
+                                      Abrir
+                                    </a>
+                                  ) : (
+                                    <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)', fontWeight: 700 }}>Expirado</span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -838,6 +875,9 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   // 3. Load Metadata & Setup Listeners (Once tenantId is known)
   useEffect(() => {
     if (!tenantId) return;
+
+    // Automatically purge temporary order files older than 24 hours from Supabase Storage
+    cleanupExpiredOrderFiles(tenantId);
 
     const loadMetadata = async () => {
       try {
@@ -2499,7 +2539,7 @@ const getPlanCapabilities = (planName: string) => {
                                 color: msg.is_from_client ? 'var(--text)' : '#000',
                                 fontSize: '0.72rem', lineHeight: 1.4
                               }}>
-                                {msg.content}
+                                <ChatMessageContent content={msg.content} isOnPrimaryBg={!msg.is_from_client} />
                               </div>
                             </div>
                           ))}
@@ -3533,15 +3573,61 @@ const getPlanCapabilities = (planName: string) => {
                             <MessageCircle size={15} />
                           </button>
                         )}
-                        <button
-                          className="btn btn-outline"
-                          onClick={() => removeApt(apt.id)}
-                          style={{ color: 'var(--accent)', borderColor: 'var(--accent)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                        >
-                          <X size={16} />
-                        </button>
+                      <button
+                        className="btn btn-outline"
+                        onClick={() => removeApt(apt.id)}
+                        style={{ color: 'var(--accent)', borderColor: 'var(--accent)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <X size={16} />
+                      </button>
                       </div>
                     </div>
+
+                    {(() => {
+                      const visibleEntries = apt.customFormResponses
+                        ? Object.entries(apt.customFormResponses).filter(([k]) => !k.startsWith('_'))
+                        : [];
+                      const fieldLabels = (apt.customFormResponses?._field_labels || {}) as Record<string, string>;
+                      const uploadedFiles = extractFilesFromFormResponses(apt.customFormResponses);
+                      if (visibleEntries.length === 0 && uploadedFiles.length === 0) return null;
+                      return (
+                        <div style={{ marginTop: '0.15rem', padding: '0.55rem 0.65rem', background: 'rgba(245,158,11,0.06)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--primary)', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                          {visibleEntries.map(([key, val]) => (
+                            <div key={key} style={{ fontSize: '0.73rem', color: 'var(--text)', lineHeight: 1.35, whiteSpace: 'pre-wrap' }}>
+                              <strong style={{ color: 'var(--primary)' }}>{fieldLabels[key] || 'Detalle'}:</strong> {String(val || '')}
+                            </div>
+                          ))}
+                          {uploadedFiles.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', marginTop: '0.15rem' }}>
+                              {uploadedFiles.map((f, fIdx) => {
+                                const expired = isAttachmentExpired(f);
+                                const badge = getFileBadgeInfo(f.name);
+                                return (
+                                  <div key={f.path || fIdx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.45rem', padding: '0.35rem 0.5rem', borderRadius: '7px', background: 'var(--background)', border: '1px solid var(--border)' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', minWidth: 0, flex: 1 }}>
+                                      <span style={{ fontSize: '0.58rem', fontWeight: 900, padding: '0.12rem 0.35rem', borderRadius: '4px', background: badge.bg, color: badge.color, flexShrink: 0 }}>{badge.label}</span>
+                                      <div style={{ minWidth: 0, flex: 1 }}>
+                                        <div style={{ fontSize: '0.72rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</div>
+                                        <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+                                          {f.size > 0 ? `${formatFileSize(f.size)} • ` : ''}{expired ? 'Expirado (24h)' : formatRemainingTime(f.expiresAt)}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    {!expired ? (
+                                      <a href={f.url} target="_blank" rel="noopener noreferrer" style={{ padding: '0.22rem 0.5rem', borderRadius: '6px', background: 'var(--primary)', color: '#09090b', fontSize: '0.66rem', fontWeight: 800, textDecoration: 'none', flexShrink: 0 }}>
+                                        Abrir
+                                      </a>
+                                    ) : (
+                                      <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 700 }}>Expirado</span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               };
@@ -4466,7 +4552,7 @@ const getPlanCapabilities = (planName: string) => {
                         color: msg.is_from_client ? 'var(--text)' : '#000',
                         fontSize: '0.85rem', lineHeight: 1.5
                       }}>
-                        {msg.content}
+                        <ChatMessageContent content={msg.content} isOnPrimaryBg={!msg.is_from_client} />
                       </div>
                     </div>
                   ))}
