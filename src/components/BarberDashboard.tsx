@@ -19,8 +19,11 @@ import { ChatMessageContent } from './ChatMessageContent';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import {
+  buildGoogleMapsDirectionsUrl,
+  buildWazeNavigationUrl,
   cleanupExpiredOrderFiles,
   extractFilesFromFormResponses,
+  extractLocationsFromFormResponses,
   formatFileSize,
   formatRemainingTime,
   getFileBadgeInfo,
@@ -288,7 +291,8 @@ const AgendaCalendarView: React.FC<{
                       : [];
                     const fieldLabels = (apt.customFormResponses?._field_labels || {}) as Record<string, string>;
                     const uploadedFiles = extractFilesFromFormResponses(apt.customFormResponses);
-                    if (visibleEntries.length === 0 && uploadedFiles.length === 0) return null;
+                    const sharedLocations = extractLocationsFromFormResponses(apt.customFormResponses);
+                    if (visibleEntries.length === 0 && uploadedFiles.length === 0 && sharedLocations.length === 0) return null;
                     return (
                       <div style={{ marginTop: '0.25rem', padding: '0.75rem', background: 'rgba(245,158,11,0.05)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--primary)', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                         <p style={{ margin: 0, fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase' }}>Detalles del Pedido / Formulario:</p>
@@ -297,6 +301,34 @@ const AgendaCalendarView: React.FC<{
                             <span style={{ fontWeight: 700, opacity: 0.75 }}>{fieldLabels[key] || 'Detalle'}:</span> {String(val || 'Sin respuesta')}
                           </div>
                         ))}
+                        {sharedLocations.map((loc, lIdx) => {
+                          const wazeUrl = buildWazeNavigationUrl(loc.lat, loc.lng);
+                          const gmapsUrl = buildGoogleMapsDirectionsUrl(loc.lat, loc.lng);
+                          const waDriverUrl = `https://wa.me/?text=${encodeURIComponent(
+                            `📍 Entrega para ${apt.clientName}:\n${loc.reference ? `Referencia: ${loc.reference}\n` : ''}Google Maps: ${gmapsUrl}\nWaze: ${wazeUrl}`
+                          )}`;
+                          return (
+                            <div key={lIdx} style={{ padding: '0.55rem 0.65rem', borderRadius: '9px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                              <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#34d399' }}>
+                                📍 {loc.label || 'Ubicación de entrega'}
+                              </div>
+                              {loc.reference && (
+                                <div style={{ fontSize: '0.74rem', color: 'var(--text)' }}>{loc.reference}</div>
+                              )}
+                              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                <a href={wazeUrl} target="_blank" rel="noopener noreferrer" style={{ flex: 1, minWidth: '90px', textAlign: 'center', padding: '0.35rem 0.55rem', borderRadius: '7px', background: '#33ccff', color: '#09090b', fontSize: '0.72rem', fontWeight: 900, textDecoration: 'none' }}>
+                                  🚗 Ir con Waze
+                                </a>
+                                <a href={gmapsUrl} target="_blank" rel="noopener noreferrer" style={{ flex: 1, minWidth: '105px', textAlign: 'center', padding: '0.35rem 0.55rem', borderRadius: '7px', background: '#10b981', color: '#09090b', fontSize: '0.72rem', fontWeight: 900, textDecoration: 'none' }}>
+                                  🗺️ Google Maps
+                                </a>
+                                <a href={waDriverUrl} target="_blank" rel="noopener noreferrer" style={{ padding: '0.35rem 0.6rem', borderRadius: '7px', background: 'rgba(255,255,255,0.1)', color: 'var(--text)', fontSize: '0.7rem', fontWeight: 800, textDecoration: 'none' }}>
+                                  📲 Mensajero
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })}
                         {uploadedFiles.length > 0 && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.2rem' }}>
                             {uploadedFiles.map((f, fIdx) => {
@@ -3589,7 +3621,8 @@ const getPlanCapabilities = (planName: string) => {
                         : [];
                       const fieldLabels = (apt.customFormResponses?._field_labels || {}) as Record<string, string>;
                       const uploadedFiles = extractFilesFromFormResponses(apt.customFormResponses);
-                      if (visibleEntries.length === 0 && uploadedFiles.length === 0) return null;
+                      const sharedLocations = extractLocationsFromFormResponses(apt.customFormResponses);
+                      if (visibleEntries.length === 0 && uploadedFiles.length === 0 && sharedLocations.length === 0) return null;
                       return (
                         <div style={{ marginTop: '0.15rem', padding: '0.55rem 0.65rem', background: 'rgba(245,158,11,0.06)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--primary)', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                           {visibleEntries.map(([key, val]) => (
@@ -3597,6 +3630,34 @@ const getPlanCapabilities = (planName: string) => {
                               <strong style={{ color: 'var(--primary)' }}>{fieldLabels[key] || 'Detalle'}:</strong> {String(val || '')}
                             </div>
                           ))}
+                          {sharedLocations.map((loc, lIdx) => {
+                            const wazeUrl = buildWazeNavigationUrl(loc.lat, loc.lng);
+                            const gmapsUrl = buildGoogleMapsDirectionsUrl(loc.lat, loc.lng);
+                            const waDriverUrl = `https://wa.me/?text=${encodeURIComponent(
+                              `📍 Entrega para ${apt.clientName}:\n${loc.reference ? `Referencia: ${loc.reference}\n` : ''}Google Maps: ${gmapsUrl}\nWaze: ${wazeUrl}`
+                            )}`;
+                            return (
+                              <div key={lIdx} style={{ padding: '0.45rem 0.55rem', borderRadius: '8px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#34d399' }}>
+                                  📍 {loc.label || 'Ubicación de entrega'}
+                                </div>
+                                {loc.reference && (
+                                  <div style={{ fontSize: '0.7rem', color: 'var(--text)' }}>{loc.reference}</div>
+                                )}
+                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                  <a href={wazeUrl} target="_blank" rel="noopener noreferrer" style={{ flex: 1, minWidth: '82px', textAlign: 'center', padding: '0.28rem 0.45rem', borderRadius: '6px', background: '#33ccff', color: '#09090b', fontSize: '0.67rem', fontWeight: 900, textDecoration: 'none' }}>
+                                    🚗 Waze
+                                  </a>
+                                  <a href={gmapsUrl} target="_blank" rel="noopener noreferrer" style={{ flex: 1, minWidth: '95px', textAlign: 'center', padding: '0.28rem 0.45rem', borderRadius: '6px', background: '#10b981', color: '#09090b', fontSize: '0.67rem', fontWeight: 900, textDecoration: 'none' }}>
+                                    🗺️ Google Maps
+                                  </a>
+                                  <a href={waDriverUrl} target="_blank" rel="noopener noreferrer" style={{ padding: '0.28rem 0.5rem', borderRadius: '6px', background: 'rgba(255,255,255,0.1)', color: 'var(--text)', fontSize: '0.65rem', fontWeight: 800, textDecoration: 'none' }}>
+                                    📲 Mensajero
+                                  </a>
+                                </div>
+                              </div>
+                            );
+                          })}
                           {uploadedFiles.length > 0 && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', marginTop: '0.15rem' }}>
                               {uploadedFiles.map((f, fIdx) => {

@@ -1,12 +1,17 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Upload, MessageCircle, FileText, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Upload, MessageCircle, FileText, Trash2, Bell, MapPin, Navigation } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatServicePrice } from '../lib/priceUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
+import { subscribeDeviceToPush } from '../lib/pushNotifications';
+import { parseCoordsFromMapUrl } from '../lib/geoUtils';
 import {
   ACCEPTED_ORDER_FILE_ACCEPT,
   OrderFileAttachment,
+  OrderLocationPin,
+  buildOpenStreetMapEmbedUrl,
   encodeChatFileToken,
+  encodeChatLocationToken,
   formatFileSize,
   getFileBadgeInfo,
   linkAttachmentsToAppointment,
@@ -66,7 +71,42 @@ export const BookingFlow: React.FC<{
   const [uploadedFilesByField, setUploadedFilesByField] = useState<Record<string, OrderFileAttachment[]>>({});
   const [uploadingFieldId, setUploadingFieldId] = useState<string | null>(null);
   const [fileUploadError, setFileUploadError] = useState<string | null>(null);
+  const [locationsByField, setLocationsByField] = useState<Record<string, OrderLocationPin>>({});
+  const [locatingFieldId, setLocatingFieldId] = useState<string | null>(null);
+  const [locationPasteDrafts, setLocationPasteDrafts] = useState<Record<string, string>>({});
   const [orderChatStarted, setOrderChatStarted] = useState(false);
+
+  const handleCaptureFieldLocation = (fieldId: string, fieldLabel: string) => {
+    if (!navigator.geolocation) {
+      alert('Tu navegador no soporta ubicación GPS. Puedes pegar tu enlace de Google Maps abajo.');
+      return;
+    }
+    setLocatingFieldId(fieldId);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setLocationsByField((prev) => ({
+          ...prev,
+          [fieldId]: {
+            fieldId,
+            label: fieldLabel,
+            lat,
+            lng,
+            reference: prev[fieldId]?.reference || '',
+          },
+        }));
+        setLocatingFieldId(null);
+      },
+      () => {
+        setLocatingFieldId(null);
+        alert('No pudimos leer tu GPS. Asegúrate de dar permiso de ubicación o pega un enlace de Google Maps.');
+      },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
+  };
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [subscribingPush, setSubscribingPush] = useState(false);
   const [businessInfo, setBusinessInfo] = useState<{ name: string; address: string }>({ name: 'Mi Turno', address: '' });
 
   const handleUploadFieldFiles = async (fieldId: string, fileList: FileList | null) => {
@@ -375,13 +415,18 @@ export const BookingFlow: React.FC<{
       return;
     }
     
-    // Check required custom fields (including uploaded files)
+    // Check required custom fields (including uploaded files and GPS locations)
     if (enableCustomForm) {
       for (const field of customFormConfig) {
         if (field.type === 'file') {
           const filesForField = uploadedFilesByField[field.id] || [];
           if (field.required && filesForField.length === 0) {
             alert(`Por favor, sube al menos un archivo en: ${field.label}`);
+            return;
+          }
+        } else if (field.type === 'location') {
+          if (field.required && !locationsByField[field.id]) {
+            alert(`Por favor, marca tu ubicación en el mapa para: ${field.label}`);
             return;
           }
         } else if (field.required && !formResponses[field.id]?.trim()) {
@@ -447,6 +492,7 @@ export const BookingFlow: React.FC<{
         const aptDate = new Date(`${selectedDate}T${selectedTime}:00`);
 
         const allUploadedFiles: OrderFileAttachment[] = Object.values(uploadedFilesByField).flat();
+        const allSharedLocations: OrderLocationPin[] = Object.values(locationsByField);
         const fieldLabelsMap: Record<string, string> = {};
         customFormConfig.forEach((f) => {
           fieldLabelsMap[f.id] = f.label;
@@ -467,7 +513,8 @@ export const BookingFlow: React.FC<{
             ...formResponses,
             _time_mode: timePreference,
             _field_labels: fieldLabelsMap,
-            ...(allUploadedFiles.length > 0 ? { _files: allUploadedFiles } : {})
+            ...(allUploadedFiles.length > 0 ? { _files: allUploadedFiles } : {}),
+            ...(allSharedLocations.length > 0 ? { _locations: allSharedLocations } : {})
           }
         }).select('id').single();
 
@@ -483,15 +530,16 @@ export const BookingFlow: React.FC<{
             );
           }
 
-          // Auto-start order conversation in live chat if client filled instructions or uploaded files
+          // Auto-start order conversation in live chat if client filled instructions, files, or GPS location
           const filledTextLines = customFormConfig
-            .filter((f) => f.type !== 'file' && formResponses[f.id]?.trim())
+            .filter((f) => f.type !== 'file' && f.type !== 'location' && formResponses[f.id]?.trim())
             .map((f) => `• ${f.label}: ${formResponses[f.id].trim()}`);
 
-          if (filledTextLines.length > 0 || allUploadedFiles.length > 0) {
+          if (filledTextLines.length > 0 || allUploadedFiles.length > 0 || allSharedLocations.length > 0) {
             const chatParts: string[] = [
               `📋 Nuevo pedido: ${selectedService.name} (${selectedDate} ${selectedTime})`,
               ...filledTextLines,
+              ...allSharedLocations.map((loc) => encodeChatLocationToken(loc)),
               ...allUploadedFiles.map((att) => encodeChatFileToken(att)),
             ];
             try {
@@ -1300,6 +1348,121 @@ export const BookingFlow: React.FC<{
                       );
                     }
 
+                    if (field.type === 'location') {
+                      const loc = locationsByField[field.id];
+                      const isLocating = locatingFieldId === field.id;
+                      return (
+                        <div key={field.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                          <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', textTransform: 'uppercase' }}>
+                            {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
+                          </label>
+
+                          <div
+                            style={{
+                              padding: '0.85rem',
+                              borderRadius: 'var(--radius-md)',
+                              background: loc ? 'rgba(16,185,129,0.06)' : 'rgba(255,255,255,0.02)',
+                              border: loc ? '1px solid rgba(16,185,129,0.4)' : '1px dashed rgba(255,255,255,0.18)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '0.6rem',
+                            }}
+                          >
+                            <button
+                              type="button"
+                              disabled={isLocating}
+                              onClick={() => handleCaptureFieldLocation(field.id, field.label)}
+                              className="btn btn-primary"
+                              style={{
+                                width: '100%',
+                                padding: '0.75rem',
+                                fontSize: '0.84rem',
+                                fontWeight: 900,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '0.45rem',
+                              }}
+                            >
+                              <Navigation size={16} />
+                              {isLocating
+                                ? 'Obteniendo tu ubicación GPS...'
+                                : loc
+                                ? 'Actualizar mi ubicación GPS'
+                                : 'Marcar mi ubicación actual (GPS)'}
+                            </button>
+
+                            {loc ? (
+                              <>
+                                <div style={{ borderRadius: '10px', overflow: 'hidden', border: '1px solid rgba(16,185,129,0.35)', height: '165px', background: '#09090b' }}>
+                                  <iframe
+                                    title="Mapa de ubicación"
+                                    src={buildOpenStreetMapEmbedUrl(loc.lat, loc.lng)}
+                                    style={{ width: '100%', height: '100%', border: 0 }}
+                                    loading="lazy"
+                                  />
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem', color: '#34d399', fontWeight: 700 }}>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                                    <MapPin size={13} /> Ubicación marcada ({loc.lat.toFixed(5)}, {loc.lng.toFixed(5)})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLocationsByField((prev) => {
+                                        const next = { ...prev };
+                                        delete next[field.id];
+                                        return next;
+                                      });
+                                    }}
+                                    style={{ background: 'none', border: 'none', color: '#f87171', fontSize: '0.72rem', fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    Quitar
+                                  </button>
+                                </div>
+                                <input
+                                  type="text"
+                                  value={loc.reference || ''}
+                                  onChange={(e) =>
+                                    setLocationsByField((prev) => ({
+                                      ...prev,
+                                      [field.id]: { ...prev[field.id], reference: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Referencia adicional (Ej: Casa azul, portón negro, apto 2B...)"
+                                  style={{ width: '100%', padding: '0.65rem 0.8rem', borderRadius: '9px', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.84rem' }}
+                                />
+                              </>
+                            ) : (
+                              <input
+                                type="url"
+                                value={locationPasteDrafts[field.id] || ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  setLocationPasteDrafts((prev) => ({ ...prev, [field.id]: raw }));
+                                  const coords = parseCoordsFromMapUrl(raw);
+                                  if (coords) {
+                                    setLocationsByField((prev) => ({
+                                      ...prev,
+                                      [field.id]: {
+                                        fieldId: field.id,
+                                        label: field.label,
+                                        lat: Number(coords.lat.toFixed(6)),
+                                        lng: Number(coords.lng.toFixed(6)),
+                                        reference: '',
+                                      },
+                                    }));
+                                  }
+                                }}
+                                placeholder="O pega un enlace de Google Maps (https://maps.google.com/...)"
+                                style={{ width: '100%', padding: '0.62rem 0.8rem', borderRadius: '9px', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.78rem' }}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div key={field.id}>
                         <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
@@ -1430,6 +1593,41 @@ export const BookingFlow: React.FC<{
             </button>
           ) : step === 6 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              <button
+                type="button"
+                disabled={subscribingPush || pushSubscribed}
+                onClick={async () => {
+                  setSubscribingPush(true);
+                  const res = await subscribeDeviceToPush({
+                    tenantId,
+                    sessionId,
+                    clientName: clientName.trim() || undefined,
+                  });
+                  setSubscribingPush(false);
+                  if (res.ok) setPushSubscribed(true);
+                  alert(res.message);
+                }}
+                className="btn btn-outline"
+                style={{
+                  width: '100%',
+                  padding: '0.82rem',
+                  fontWeight: 800,
+                  borderColor: pushSubscribed ? '#10b981' : 'rgba(245,158,11,0.5)',
+                  color: pushSubscribed ? '#34d399' : 'var(--primary)',
+                  background: pushSubscribed ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.45rem',
+                }}
+              >
+                <Bell size={17} />
+                {pushSubscribed
+                  ? '✓ Recordatorios automáticos activados'
+                  : subscribingPush
+                  ? 'Activando...'
+                  : 'Activar recordatorio en este celular'}
+              </button>
               {onOpenChat && orderChatStarted && (
                 <button
                   type="button"

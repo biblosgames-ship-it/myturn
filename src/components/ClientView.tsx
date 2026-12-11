@@ -8,7 +8,8 @@ import { ChatMessageContent } from './ChatMessageContent';
 import { getBusinessHoursInfo } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
 import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
-import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, uploadOrderFile } from '../lib/orderFilesUtils';
+import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, encodeChatLocationToken, uploadOrderFile } from '../lib/orderFilesUtils';
+import { subscribeDeviceToPush } from '../lib/pushNotifications';
 
 // Helper to get local date in YYYY-MM-DD format
 const getLocalDateStr = (d?: Date) => {
@@ -162,6 +163,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [isUploadingChatFile, setIsUploadingChatFile] = useState(false);
+  const [isSharingChatLocation, setIsSharingChatLocation] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [sessionId] = useState(() => {
     let id = localStorage.getItem('myturn_chat_session_id');
@@ -265,6 +267,46 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
     } finally {
       setIsUploadingChatFile(false);
     }
+  };
+
+  const handleShareChatLocation = () => {
+    if (!dbBusiness?.id) return;
+    if (!navigator.geolocation) {
+      alert('Tu navegador no soporta ubicación GPS.');
+      return;
+    }
+    setIsSharingChatLocation(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          const token = encodeChatLocationToken({
+            label: 'Mi ubicación de entrega',
+            lat,
+            lng,
+            reference: chatInput.trim() || '',
+          });
+          setChatInput('');
+          await supabase.from('messages').insert({
+            tenant_id: dbBusiness.id,
+            session_id: sessionId,
+            customer_name: (linkData.name || 'Cliente').split(' (')[0],
+            content: `📍 Compartí mi ubicación:\n${token}`,
+            is_from_client: true,
+          });
+        } catch (err: any) {
+          alert(err?.message || 'No se pudo enviar tu ubicación.');
+        } finally {
+          setIsSharingChatLocation(false);
+        }
+      },
+      () => {
+        setIsSharingChatLocation(false);
+        alert('No pudimos obtener tu GPS. Verifica los permisos de ubicación.');
+      },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
   };
 
 
@@ -1089,10 +1131,15 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           <button 
             className="btn btn-outline" 
             style={{ padding: '0.4rem', borderRadius: '50%' }} 
-            title="Activar alertas de turno"
+            title="Activar alertas y recordatorios automáticos"
             onClick={async () => {
-              const granted = await Notification.requestPermission();
-              if (granted === 'granted') alert('Alertas activadas');
+              const res = await subscribeDeviceToPush({
+                tenantId: business.id,
+                sessionId,
+                clientName: linkData.name || undefined,
+                clientPhone: linkData.contact || undefined,
+              });
+              alert(res.message);
             }}
           >
             <Bell size={isSmallScreen ? 20 : 18} />
@@ -1242,6 +1289,27 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                       style={{ display: 'none' }}
                     />
                   </label>
+                  <button
+                    type="button"
+                    onClick={handleShareChatLocation}
+                    disabled={isSharingChatLocation}
+                    title="Compartir mi ubicación GPS (Waze / Google Maps)"
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '50%',
+                      background: 'var(--background)',
+                      border: '1px solid var(--border)',
+                      color: isSharingChatLocation ? '#34d399' : 'var(--text-muted)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: isSharingChatLocation ? 'wait' : 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {isSharingChatLocation ? <Loader2 size={15} className="animate-spin" /> : <MapPin size={16} />}
+                  </button>
                   <input 
                     type="text" 
                     value={chatInput}
@@ -1627,6 +1695,10 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             );
           })()}
           <SmartTimer 
+            tenantId={dbBusiness.id}
+            sessionId={sessionId}
+            clientName={linkData.name || undefined}
+            clientPhone={linkData.contact || undefined}
             targetDateTime={(() => {
               const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
               const apt = queueItems.find(q => q.id === myId);

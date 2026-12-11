@@ -89,7 +89,7 @@ interface Service {
 interface CustomField {
   id: string;
   label: string;
-  type: 'text' | 'number' | 'textarea' | 'file';
+  type: 'text' | 'number' | 'textarea' | 'file' | 'location';
   required: boolean;
 }
 
@@ -1374,7 +1374,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const printTemplate: CustomField[] = [
                       {
                         id: 'print_files',
@@ -1396,22 +1396,36 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                       },
                       {
                         id: 'delivery_address',
-                        label: 'Dirección de entrega y WhatsApp (si es a domicilio)',
-                        type: 'textarea',
+                        label: 'Ubicación de entrega en el mapa (Waze / Google Maps)',
+                        type: 'location',
                         required: false,
                       },
                     ];
-                    setBrand({
-                      ...brand,
+                    setBrand((prev) => ({
+                      ...prev,
                       enableCustomForm: true,
                       customFormConfig: printTemplate,
-                    });
+                    }));
+                    // Auto-save immediately to Supabase so clients see file upload & GPS right away
+                    if (tenantId) {
+                      const { error } = await supabase
+                        .from('tenants')
+                        .update({
+                          enable_custom_form: true,
+                          custom_form_config: printTemplate,
+                        })
+                        .eq('id', tenantId);
+                      if (!error) {
+                        setShowSaved(true);
+                        setTimeout(() => setShowSaved(false), 2600);
+                      }
+                    }
                   }}
                   style={{
-                    padding: '0.5rem 0.9rem',
+                    padding: '0.55rem 0.95rem',
                     borderRadius: '10px',
-                    border: '1px solid rgba(245,158,11,0.5)',
-                    background: 'rgba(245,158,11,0.14)',
+                    border: '1px solid rgba(245,158,11,0.55)',
+                    background: 'rgba(245,158,11,0.16)',
                     color: 'var(--primary)',
                     fontSize: '0.78rem',
                     fontWeight: 800,
@@ -1426,18 +1440,43 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
 
             {brand.enableCustomForm && (
               <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h3 style={{ fontSize: '1.125rem', fontWeight: 700 }}>Campos del Formulario</h3>
-                  <button 
-                    className="btn btn-primary" 
-                    onClick={() => {
-                      const newField: CustomField = { id: crypto.randomUUID(), label: 'Pregunta nueva', type: 'text', required: false };
-                      setBrand({...brand, customFormConfig: [...brand.customFormConfig, newField]});
-                    }}
-                    style={{ padding: '0.5rem 1rem', fontSize: '0.875rem' }}
-                  >
-                    <Plus size={16} /> Añadir Pregunta
-                  </button>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
+                  <h3 style={{ fontSize: '1.125rem', fontWeight: 700, margin: 0 }}>Campos del Formulario</h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    <button 
+                      type="button"
+                      className="btn btn-primary" 
+                      onClick={() => {
+                        const newField: CustomField = { id: crypto.randomUUID(), label: 'Sube tus archivos (PDF, JPG o Word)', type: 'file', required: false };
+                        setBrand({...brand, customFormConfig: [...brand.customFormConfig, newField]});
+                      }}
+                      style={{ padding: '0.45rem 0.75rem', fontSize: '0.76rem', fontWeight: 800 }}
+                    >
+                      📎 + Subir Archivo
+                    </button>
+                    <button 
+                      type="button"
+                      className="btn btn-outline" 
+                      onClick={() => {
+                        const newField: CustomField = { id: crypto.randomUUID(), label: 'Ubicación de entrega (Waze / Google Maps)', type: 'location', required: false };
+                        setBrand({...brand, customFormConfig: [...brand.customFormConfig, newField]});
+                      }}
+                      style={{ padding: '0.45rem 0.75rem', fontSize: '0.76rem', fontWeight: 800, borderColor: 'rgba(16,185,129,0.5)', color: '#34d399' }}
+                    >
+                      📍 + Ubicación GPS
+                    </button>
+                    <button 
+                      type="button"
+                      className="btn btn-outline" 
+                      onClick={() => {
+                        const newField: CustomField = { id: crypto.randomUUID(), label: 'Pregunta nueva', type: 'text', required: false };
+                        setBrand({...brand, customFormConfig: [...brand.customFormConfig, newField]});
+                      }}
+                      style={{ padding: '0.45rem 0.75rem', fontSize: '0.76rem', fontWeight: 700 }}
+                    >
+                      <Plus size={14} /> Texto
+                    </button>
+                  </div>
                 </div>
 
                 {brand.customFormConfig.length === 0 ? (
@@ -1447,53 +1486,59 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                     {brand.customFormConfig.map((field, idx) => (
-                      <div key={field.id} style={{ padding: '1.25rem', background: 'var(--background)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)', display: 'grid', gridTemplateColumns: '1fr 140px 100px 40px', gap: '1rem', alignItems: 'center' }}>
+                      <div key={field.id} style={{ padding: '0.9rem 1rem', background: 'var(--background)', borderRadius: 'var(--radius-md)', border: field.type === 'file' ? '1px solid rgba(245,158,11,0.45)' : field.type === 'location' ? '1px solid rgba(16,185,129,0.4)' : '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                         <input 
                           type="text" 
                           value={field.label}
-                          placeholder="Título del campo (ej: ¿Tienes alguna alergia?)"
+                          placeholder="Título del campo (ej: Sube tu archivo PDF o Word)"
                           onChange={(e) => {
                             const newCfg = [...brand.customFormConfig];
                             newCfg[idx].label = e.target.value;
                             setBrand({...brand, customFormConfig: newCfg});
                           }}
-                          style={{ width: '100%', padding: '0.6rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', color: 'var(--text)' }}
+                          style={{ width: '100%', padding: '0.6rem 0.75rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', color: 'var(--text)', fontSize: '0.88rem', fontWeight: 600 }}
                         />
-                        <select 
-                          value={field.type}
-                          onChange={(e) => {
-                            const newCfg = [...brand.customFormConfig];
-                            newCfg[idx].type = e.target.value as any;
-                            setBrand({...brand, customFormConfig: newCfg});
-                          }}
-                          style={{ width: '100%', padding: '0.6rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', color: 'var(--text)' }}
-                        >
-                          <option value="text">Texto Corto</option>
-                          <option value="textarea">Texto Largo</option>
-                          <option value="number">Número</option>
-                          <option value="file">Archivo (PDF, JPG, Word • 24h)</option>
-                        </select>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>
-                          <input 
-                            type="checkbox" 
-                            checked={field.required}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                          <select 
+                            value={field.type}
                             onChange={(e) => {
                               const newCfg = [...brand.customFormConfig];
-                              newCfg[idx].required = e.target.checked;
+                              newCfg[idx].type = e.target.value as any;
                               setBrand({...brand, customFormConfig: newCfg});
                             }}
-                          />
-                          Oblig.
-                        </label>
-                        <button 
-                          onClick={() => {
-                            const newCfg = brand.customFormConfig.filter((_, i) => i !== idx);
-                            setBrand({...brand, customFormConfig: newCfg});
-                          }}
-                          style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}
-                        >
-                          <Trash2 size={18} />
-                        </button>
+                            style={{ flex: '1 1 180px', padding: '0.55rem 0.65rem', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', color: 'var(--text)', fontSize: '0.8rem', fontWeight: 700 }}
+                          >
+                            <option value="text">Texto Corto</option>
+                            <option value="textarea">Texto Largo</option>
+                            <option value="number">Número</option>
+                            <option value="file">📎 Archivo (PDF, JPG, Word • 24h)</option>
+                            <option value="location">📍 Ubicación GPS (Waze / Google Maps)</option>
+                          </select>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.76rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                            <input 
+                              type="checkbox" 
+                              checked={field.required}
+                              onChange={(e) => {
+                                const newCfg = [...brand.customFormConfig];
+                                newCfg[idx].required = e.target.checked;
+                                setBrand({...brand, customFormConfig: newCfg});
+                              }}
+                              style={{ accentColor: 'var(--primary)', cursor: 'pointer' }}
+                            />
+                            Oblig.
+                          </label>
+                          <button 
+                            type="button"
+                            onClick={() => {
+                              const newCfg = brand.customFormConfig.filter((_, i) => i !== idx);
+                              setBrand({...brand, customFormConfig: newCfg});
+                            }}
+                            style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.25rem', marginLeft: 'auto' }}
+                            title="Eliminar campo"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>

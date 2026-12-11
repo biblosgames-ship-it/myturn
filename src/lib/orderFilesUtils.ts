@@ -10,6 +10,53 @@ export interface OrderFileAttachment {
   expiresAt: string;
 }
 
+export interface OrderLocationPin {
+  fieldId?: string;
+  label?: string;
+  lat: number;
+  lng: number;
+  reference?: string;
+}
+
+export function buildWazeNavigationUrl(lat: number, lng: number): string {
+  return `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
+}
+
+export function buildGoogleMapsDirectionsUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+}
+
+export function buildOpenStreetMapEmbedUrl(lat: number, lng: number): string {
+  const delta = 0.004;
+  const bbox = `${(lng - delta).toFixed(6)},${(lat - delta).toFixed(6)},${(lng + delta).toFixed(6)},${(lat + delta).toFixed(6)}`;
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
+
+export function encodeChatLocationToken(loc: OrderLocationPin): string {
+  const safeLabel = (loc.label || 'Ubicación de entrega').replace(/\|/g, '-').replace(/\]\]/g, '');
+  const safeRef = (loc.reference || '').replace(/\|/g, '-').replace(/\]\]/g, '').replace(/\n/g, ' ');
+  return `[[LOC|${safeLabel}|${loc.lat.toFixed(6)}|${loc.lng.toFixed(6)}|${safeRef}]]`;
+}
+
+export function extractLocationsFromFormResponses(responses: Record<string, any> | null | undefined): OrderLocationPin[] {
+  if (!responses || typeof responses !== 'object') return [];
+  const locs: OrderLocationPin[] = [];
+  if (Array.isArray(responses._locations)) {
+    responses._locations.forEach((l: any) => {
+      if (l && typeof l.lat === 'number' && typeof l.lng === 'number' && Number.isFinite(l.lat) && Number.isFinite(l.lng)) {
+        locs.push({
+          fieldId: l.fieldId,
+          label: l.label || 'Ubicación de entrega',
+          lat: l.lat,
+          lng: l.lng,
+          reference: l.reference || '',
+        });
+      }
+    });
+  }
+  return locs;
+}
+
 export const ORDER_FILE_BUCKET = 'order-files';
 export const ORDER_FILE_TTL_HOURS = 24;
 export const MAX_ORDER_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -204,7 +251,7 @@ export function encodeChatFileToken(att: OrderFileAttachment): string {
 }
 
 export interface ParsedChatSegment {
-  kind: 'text' | 'file';
+  kind: 'text' | 'file' | 'location';
   text?: string;
   file?: {
     name: string;
@@ -212,11 +259,17 @@ export interface ParsedChatSegment {
     expiresAt: string;
     size: number;
   };
+  location?: {
+    label: string;
+    lat: number;
+    lng: number;
+    reference?: string;
+  };
 }
 
 export function parseChatMessageSegments(content: string): ParsedChatSegment[] {
   if (!content) return [];
-  const regex = /\[\[FILE\|([^|]+)\|([^|]+)\|([^|\]]+)(?:\|(\d+))?\]\]/g;
+  const regex = /\[\[(FILE|LOC)\|([^\]]+)\]\]/g;
   const segments: ParsedChatSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -226,15 +279,34 @@ export function parseChatMessageSegments(content: string): ParsedChatSegment[] {
       const textPart = content.slice(lastIndex, match.index).trim();
       if (textPart) segments.push({ kind: 'text', text: textPart });
     }
-    segments.push({
-      kind: 'file',
-      file: {
-        name: match[1],
-        url: match[2],
-        expiresAt: match[3],
-        size: Number(match[4] || 0),
-      },
-    });
+    const tokenType = match[1];
+    const parts = match[2].split('|');
+
+    if (tokenType === 'FILE' && parts.length >= 3) {
+      segments.push({
+        kind: 'file',
+        file: {
+          name: parts[0],
+          url: parts[1],
+          expiresAt: parts[2],
+          size: Number(parts[3] || 0),
+        },
+      });
+    } else if (tokenType === 'LOC' && parts.length >= 3) {
+      const lat = Number(parts[1]);
+      const lng = Number(parts[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        segments.push({
+          kind: 'location',
+          location: {
+            label: parts[0] || 'Ubicación de entrega',
+            lat,
+            lng,
+            reference: parts[3] || '',
+          },
+        });
+      }
+    }
     lastIndex = regex.lastIndex;
   }
 

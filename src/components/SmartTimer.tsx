@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Users, Bell, ChevronRight, CheckCircle2 } from 'lucide-react';
+import { subscribeDeviceToPush } from '../lib/pushNotifications';
 
 // Chime synthesizer using Web Audio API (native, zero external files)
 const playTurnChime = () => {
@@ -62,6 +63,10 @@ interface SmartTimerProps {
   targetDateTime?: string | Date | null;
   startedAt?: string | null;
   serviceDuration?: number;
+  tenantId?: string;
+  sessionId?: string;
+  clientName?: string;
+  clientPhone?: string;
 }
 
 export const SmartTimer: React.FC<SmartTimerProps> = ({
@@ -73,7 +78,11 @@ export const SmartTimer: React.FC<SmartTimerProps> = ({
   isStalled = false,
   targetDateTime = null,
   startedAt = null,
-  serviceDuration = 30
+  serviceDuration = 30,
+  tenantId,
+  sessionId,
+  clientName,
+  clientPhone
 }) => {
   const prevStatusRef = useRef(status);
   const [alertFeedback, setAlertFeedback] = useState<'idle' | 'active' | 'tested'>('idle');
@@ -183,7 +192,20 @@ export const SmartTimer: React.FC<SmartTimerProps> = ({
     playTurnChime();
     triggerTurnVibration();
     try {
-      if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+      if (tenantId) {
+        const res = await subscribeDeviceToPush({
+          tenantId,
+          sessionId,
+          clientName,
+          clientPhone,
+        });
+        if (res.ok && res.permission === 'granted') {
+          setNotifGranted(true);
+          setAlertFeedback('active');
+          setTimeout(() => setAlertFeedback('idle'), 2800);
+          return;
+        }
+      } else if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
         const res = await Notification.requestPermission();
         if (res === 'granted') {
           setNotifGranted(true);

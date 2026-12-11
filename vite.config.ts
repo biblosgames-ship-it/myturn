@@ -7,13 +7,13 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: ['logo-myturn.png', 'pwa-192x192.png', 'pwa-512x512.png'],
-      workbox: {
-        cleanupOutdatedCaches: true,
-        skipWaiting: true,
-        clientsClaim: true,
-        navigateFallbackDenylist: [/^\/assets\//, /^\/api\//]
+      injectManifest: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp}'],
       },
       manifest: {
         name: "Mi Turno",

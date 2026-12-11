@@ -19,6 +19,12 @@ import {
   X
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import {
+  DEFAULT_PUSH_REMINDER_SETTINGS,
+  PushReminderSettings,
+  normalizePushReminderSettings,
+  sendManualPushNotification,
+} from '../lib/pushNotifications';
 
 export interface ClientRetentionProfile {
   id: string;
@@ -54,6 +60,69 @@ export const CustomerRetentionCRM: React.FC<CustomerRetentionCRMProps> = ({
   const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
   const [tempPhone, setTempPhone] = useState('');
   const [notifiedClients, setNotifiedClients] = useState<Record<string, boolean>>({});
+  const [pushSettings, setPushSettings] = useState<PushReminderSettings>(() => {
+    try {
+      const cached = localStorage.getItem(`miturno_push_settings_${tenantId}`);
+      if (cached) return normalizePushReminderSettings(JSON.parse(cached));
+    } catch {}
+    return { ...DEFAULT_PUSH_REMINDER_SETTINGS };
+  });
+  const [savingPushSettings, setSavingPushSettings] = useState(false);
+  const [subscriberCount, setSubscriberCount] = useState<number>(0);
+  const [sendingPushId, setSendingPushId] = useState<string | null>(null);
+  const [broadcastingPush, setBroadcastingPush] = useState(false);
+
+  useEffect(() => {
+    if (!tenantId) return;
+    let active = true;
+    // Load tenant push reminder settings (auto vs manual) + count of active subscribers
+    supabase
+      .from('tenants')
+      .select('*')
+      .eq('id', tenantId)
+      .single()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        if ((data as any).push_reminder_settings) {
+          const norm = normalizePushReminderSettings((data as any).push_reminder_settings);
+          setPushSettings(norm);
+          try {
+            localStorage.setItem(`miturno_push_settings_${tenantId}`, JSON.stringify(norm));
+          } catch {}
+        }
+      });
+
+    supabase
+      .from('push_subscriptions')
+      .select('id', { count: 'exact', head: true })
+      .eq('tenant_id', tenantId)
+      .eq('is_active', true)
+      .then(({ count, error }) => {
+        if (!active || error) return;
+        setSubscriberCount(count || 0);
+      });
+
+    return () => { active = false; };
+  }, [tenantId]);
+
+  const savePushSettings = async (next: PushReminderSettings) => {
+    setPushSettings(next);
+    try {
+      localStorage.setItem(`miturno_push_settings_${tenantId}`, JSON.stringify(next));
+    } catch {}
+    setSavingPushSettings(true);
+    try {
+      const { error } = await supabase
+        .from('tenants')
+        .update({ push_reminder_settings: next })
+        .eq('id', tenantId);
+      if (error && !error.message?.includes('push_reminder_settings')) {
+        console.warn('Error guardando push_reminder_settings:', error.message);
+      }
+    } finally {
+      setSavingPushSettings(false);
+    }
+  };
 
   const bookingLink = shareUrl || window.location.origin;
 
@@ -255,10 +324,83 @@ export const CustomerRetentionCRM: React.FC<CustomerRetentionCRMProps> = ({
     setNotifiedClients(prev => ({ ...prev, [client.id]: true }));
   };
 
-  // App Notification Broadcast
-  const handleSendAppNotification = (client: ClientRetentionProfile) => {
-    alert(`✅ Notificación enviada a la app para ${client.name}: "Recordatorio: ya es tiempo de renovar tu corte en ${businessName}."`);
-    setNotifiedClients(prev => ({ ...prev, [client.id]: true }));
+  // Real Web Push Notification (Manual per client)
+  const handleSendAppNotification = async (client: ClientRetentionProfile) => {
+    setSendingPushId(client.id);
+    try {
+      const biz = businessName && businessName !== 'Cargando...' ? businessName : 'Mi Turno';
+      const urlPath = (() => {
+        try {
+          return new URL(bookingLink).pathname || '/';
+        } catch {
+          return '/';
+        }
+      })();
+      const body =
+        client.status === 'overdue'
+          ? `¡Hola ${client.name}! Ya pasaron ${client.daysSinceLastVisit} días desde tu última visita. Toca aquí para apartar tu turno en ${biz}.`
+          : `¡Hola ${client.name}! Ya se acerca tu próxima visita en ${biz}. Asegura tu hora en 10 segundos.`;
+
+      const res = await sendManualPushNotification({
+        tenantId,
+        title: `✨ Te esperamos en ${biz}`,
+        body,
+        url: urlPath,
+        targetClientName: client.name,
+        targetClientPhone: client.phone,
+      });
+
+      if (!res.ok) {
+        alert(res.error || 'No se pudo enviar la notificación push.');
+        return;
+      }
+
+      if (res.sent > 0) {
+        alert(`✅ Notificación Push enviada a ${client.name} (${res.sent} dispositivo${res.sent > 1 ? 's' : ''}).`);
+        setNotifiedClients((prev) => ({ ...prev, [client.id]: true }));
+      } else {
+        alert(
+          `${client.name} aún no ha activado las notificaciones push en su celular. Puedes enviarle el recordatorio por WhatsApp.`
+        );
+      }
+    } finally {
+      setSendingPushId(null);
+    }
+  };
+
+  const handleBroadcastManualPush = async () => {
+    if (subscriberCount === 0) {
+      alert('Aún no hay clientes con notificaciones push activadas en este negocio.');
+      return;
+    }
+    if (!window.confirm(`¿Enviar un recordatorio push ahora a los ${subscriberCount} dispositivo(s) suscrito(s)?`)) {
+      return;
+    }
+    setBroadcastingPush(true);
+    try {
+      const biz = businessName && businessName !== 'Cargando...' ? businessName : 'Mi Turno';
+      const urlPath = (() => {
+        try {
+          return new URL(bookingLink).pathname || '/';
+        } catch {
+          return '/';
+        }
+      })();
+      const res = await sendManualPushNotification({
+        tenantId,
+        title: `✨ ¡Hola! Te esperamos en ${biz}`,
+        body: '¿Listo para tu próxima cita? Toca aquí para reservar tu turno sin hacer fila.',
+        url: urlPath,
+        broadcastAll: true,
+      });
+      if (!res.ok) {
+        alert(res.error || 'No se pudo enviar la notificación.');
+      } else {
+        alert(`✅ Recordatorio Push enviado a ${res.sent} dispositivo(s).`);
+      }
+    } finally {
+      setBroadcastingPush(false);
+    }
   };
 
   return (
@@ -270,7 +412,7 @@ export const CustomerRetentionCRM: React.FC<CustomerRetentionCRMProps> = ({
             <Sparkles size={26} color="var(--primary)" /> Algoritmo de Reenganche & Frecuencia
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', margin: '0.25rem 0 0' }}>
-            Identifica automáticamente el ritmo de corte de cada cliente y reactiva a los que ya les toca recortarse.
+            Identifica automáticamente el ritmo de cada cliente y recuerda citas por Push (automático o manual).
           </p>
         </div>
 
@@ -282,6 +424,145 @@ export const CustomerRetentionCRM: React.FC<CustomerRetentionCRMProps> = ({
         >
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Actualizar Datos
         </button>
+      </div>
+
+      {/* Push Reminders Control Panel (Auto vs Manual) */}
+      <div
+        className="card"
+        style={{
+          padding: '1.15rem',
+          border: `1px solid ${pushSettings.enabled ? 'rgba(245,158,11,0.45)' : 'var(--border)'}`,
+          background: pushSettings.enabled ? 'rgba(245,158,11,0.05)' : 'var(--surface)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.9rem',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+            <Bell size={19} color={pushSettings.enabled ? 'var(--primary)' : 'var(--text-muted)'} />
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '0.92rem' }}>Recordatorios Push en la App (PWA)</div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                Gratis • Llegan al celular del cliente aunque tenga la app cerrada
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                padding: '0.25rem 0.6rem',
+                borderRadius: '999px',
+                background: 'rgba(16,185,129,0.14)',
+                color: '#34d399',
+                border: '1px solid rgba(16,185,129,0.3)',
+              }}
+            >
+              📱 {subscriberCount} dispositivo{subscriberCount === 1 ? '' : 's'} suscrito{subscriberCount === 1 ? '' : 's'}
+            </span>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', fontWeight: 800, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={pushSettings.enabled}
+                disabled={savingPushSettings}
+                onChange={(e) => savePushSettings({ ...pushSettings, enabled: e.target.checked })}
+                style={{ width: '17px', height: '17px', accentColor: 'var(--primary)', cursor: 'pointer' }}
+              />
+              {pushSettings.enabled ? 'Activado' : 'Desactivado'}
+            </label>
+          </div>
+        </div>
+
+        {pushSettings.enabled && (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+              <button
+                type="button"
+                disabled={savingPushSettings}
+                onClick={() => savePushSettings({ ...pushSettings, mode: 'auto' })}
+                style={{
+                  padding: '0.7rem 0.8rem',
+                  borderRadius: '12px',
+                  border: pushSettings.mode === 'auto' ? '2px solid var(--primary)' : '1px solid var(--border)',
+                  background: pushSettings.mode === 'auto' ? 'rgba(245,158,11,0.14)' : 'var(--background)',
+                  color: pushSettings.mode === 'auto' ? 'var(--text)' : 'var(--text-muted)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ fontWeight: 900, fontSize: '0.84rem', color: pushSettings.mode === 'auto' ? 'var(--primary)' : 'var(--text)' }}>
+                  🤖 Modo Automático
+                </div>
+                <div style={{ fontSize: '0.72rem', marginTop: '0.2rem', lineHeight: 1.35 }}>
+                  El sistema recuerda solo las citas del día y avisa a clientes frecuentes cuando cumplen su ciclo.
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={savingPushSettings}
+                onClick={() => savePushSettings({ ...pushSettings, mode: 'manual' })}
+                style={{
+                  padding: '0.7rem 0.8rem',
+                  borderRadius: '12px',
+                  border: pushSettings.mode === 'manual' ? '2px solid var(--primary)' : '1px solid var(--border)',
+                  background: pushSettings.mode === 'manual' ? 'rgba(245,158,11,0.14)' : 'var(--background)',
+                  color: pushSettings.mode === 'manual' ? 'var(--text)' : 'var(--text-muted)',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ fontWeight: 900, fontSize: '0.84rem', color: pushSettings.mode === 'manual' ? 'var(--primary)' : 'var(--text)' }}>
+                  ✋ Modo Manual
+                </div>
+                <div style={{ fontSize: '0.72rem', marginTop: '0.2rem', lineHeight: 1.35 }}>
+                  No se envía nada solo. Tú eliges a quién enviarle Push con el botón de cada cliente o a todos.
+                </div>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              {pushSettings.mode === 'auto' ? (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.76rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={pushSettings.frequentClientReminders}
+                    disabled={savingPushSettings}
+                    onChange={(e) =>
+                      savePushSettings({ ...pushSettings, frequentClientReminders: e.target.checked })
+                    }
+                    style={{ accentColor: 'var(--primary)', cursor: 'pointer' }}
+                  />
+                  Incluir recordatorio automático a clientes frecuentes (máx. 1 cada 7 días)
+                </label>
+              ) : (
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  Usa el botón 🔔 en cada cliente abajo o envía un aviso general ahora:
+                </span>
+              )}
+
+              <button
+                type="button"
+                disabled={broadcastingPush || subscriberCount === 0}
+                onClick={handleBroadcastManualPush}
+                className="btn btn-outline"
+                style={{
+                  padding: '0.42rem 0.85rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  borderColor: 'var(--primary)',
+                  color: 'var(--primary)',
+                  opacity: subscriberCount === 0 ? 0.5 : 1,
+                }}
+              >
+                <Bell size={13} /> {broadcastingPush ? 'Enviando...' : 'Enviar Push manual ahora'}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Retention KPIs */}
@@ -609,11 +890,22 @@ export const CustomerRetentionCRM: React.FC<CustomerRetentionCRMProps> = ({
 
                         <button
                           onClick={() => handleSendAppNotification(client)}
+                          disabled={sendingPushId === client.id}
                           className="btn btn-outline"
-                          title="Enviar notificación en la app"
-                          style={{ padding: '0.45rem', fontSize: '0.8rem', color: 'var(--primary)', borderColor: 'var(--border)' }}
+                          title="Enviar notificación Push real a su celular"
+                          style={{
+                            padding: '0.45rem 0.65rem',
+                            fontSize: '0.78rem',
+                            fontWeight: 800,
+                            color: 'var(--primary)',
+                            borderColor: 'rgba(245,158,11,0.45)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            opacity: sendingPushId === client.id ? 0.6 : 1,
+                          }}
                         >
-                          <Bell size={15} />
+                          <Bell size={15} /> {sendingPushId === client.id ? '...' : 'Push'}
                         </button>
                       </div>
                     </td>
