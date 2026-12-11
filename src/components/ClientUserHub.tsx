@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { ClientAuth } from './ClientAuth';
 import { Html5QrcodeScanner } from 'html5-qrcode';
-import { BUSINESS_NICHE_PRESETS } from '../lib/businessPresets';
+import { BUSINESS_NICHE_PRESETS, resolveNichePresetFromTenant } from '../lib/businessPresets';
 import { NicheIcon } from './ui/NicheIcon';
 import { parseCoordsFromMapUrl, calculateDistanceKm, formatDistance, type GeoCoords } from '../lib/geoUtils';
 import { getBusinessHoursInfo } from '../lib/scheduleUtils';
@@ -305,91 +305,43 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
     setShowShareModal(false);
   };
 
+  // Resolve each business to ONE exclusive official category so it never duplicates across two category rows.
+  const resolveBusinessCategoryId = (biz: SavedBusiness): string => {
+    const cleanCat = (biz.category || '').trim();
+    const cleanInd = (biz.industry || '').trim();
+    const hasExplicitMeta =
+      (cleanCat !== '' && cleanCat.toLowerCase() !== 'general') ||
+      (cleanInd !== '' && cleanInd.toLowerCase() !== 'general');
+
+    if (hasExplicitMeta) {
+      // For shared 'Belleza' category without explicit industry, check name/title to separate Barbería vs Salón
+      if (cleanCat.toLowerCase() === 'belleza' && (!cleanInd || cleanInd.toLowerCase() === 'general' || cleanInd.toLowerCase() === 'belleza')) {
+        const nameAndTitle = `${biz.name || ''} ${biz.title || ''}`
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+        if (
+          nameAndTitle.includes('salon') ||
+          nameAndTitle.includes('una') ||
+          nameAndTitle.includes('nail') ||
+          nameAndTitle.includes('estetic') ||
+          nameAndTitle.includes('peluquer') ||
+          nameAndTitle.includes('spa')
+        ) {
+          return 'salon';
+        }
+        return 'barberia';
+      }
+      return resolveNichePresetFromTenant(cleanCat, cleanInd).id;
+    }
+
+    // Legacy fallback when neither category nor industry was saved
+    return resolveNichePresetFromTenant(biz.name, biz.title).id;
+  };
+
   const matchesCategoryFilter = (biz: SavedBusiness, catId: string) => {
     if (catId === 'Todas') return true;
-    const haystack = `${biz.category || ''} ${biz.industry || ''} ${biz.name || ''} ${biz.title || ''}`
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
-
-    switch (catId) {
-      case 'barberia':
-        return (
-          haystack.includes('barber') ||
-          (biz.category === 'Belleza' &&
-            !haystack.includes('salon') &&
-            !haystack.includes('una') &&
-            !haystack.includes('nail') &&
-            !haystack.includes('estetic'))
-        );
-      case 'salon':
-        return (
-          haystack.includes('salon') ||
-          haystack.includes('una') ||
-          haystack.includes('nail') ||
-          haystack.includes('estetic') ||
-          haystack.includes('peluquer') ||
-          haystack.includes('spa')
-        );
-      case 'clinica':
-        return (
-          biz.category === 'Salud / Bienestar' ||
-          haystack.includes('clinic') ||
-          haystack.includes('salud') ||
-          haystack.includes('dental') ||
-          haystack.includes('medic') ||
-          haystack.includes('consultor') ||
-          haystack.includes('bienestar')
-        );
-      case 'vehiculos':
-        return (
-          biz.category === 'Vehículos' ||
-          haystack.includes('vehic') ||
-          haystack.includes('auto') ||
-          haystack.includes('taller') ||
-          haystack.includes('lavado') ||
-          haystack.includes('detailing')
-        );
-      case 'fitness':
-        return (
-          biz.category === 'Gimnasio' ||
-          haystack.includes('gimnasio') ||
-          haystack.includes('gym') ||
-          haystack.includes('fitness') ||
-          haystack.includes('entrenador') ||
-          haystack.includes('training')
-        );
-      case 'audiovisual':
-        return (
-          biz.category === 'Audiovisual' ||
-          haystack.includes('audiovisual') ||
-          haystack.includes('foto') ||
-          haystack.includes('photo') ||
-          haystack.includes('video') ||
-          haystack.includes('camara') ||
-          haystack.includes('produccion') ||
-          haystack.includes('cine') ||
-          haystack.includes('podcast')
-        );
-      case 'profesional': {
-        const isAudiovisual =
-          biz.category === 'Audiovisual' ||
-          haystack.includes('audiovisual') ||
-          haystack.includes('foto') ||
-          haystack.includes('photo') ||
-          haystack.includes('video');
-        if (isAudiovisual) return false;
-        return (
-          biz.category === 'Servicios Profesionales' ||
-          haystack.includes('profesional') ||
-          haystack.includes('asesor') ||
-          haystack.includes('consultor') ||
-          haystack.includes('estudio')
-        );
-      }
-      default:
-        return true;
-    }
+    return resolveBusinessCategoryId(biz) === catId;
   };
 
   const getDeviceId = () => {

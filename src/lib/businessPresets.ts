@@ -157,12 +157,29 @@ export const resolveNichePresetFromTenant = (
   category?: string | null,
   industry?: string | null
 ): BusinessNichePreset => {
-  const exact = BUSINESS_NICHE_PRESETS.find(
-    (p) => p.id === industry || p.label === industry || p.id === category || p.label === category
-  );
-  if (exact) return exact;
+  const cleanIndustry = (industry || '').trim();
+  const cleanCategory = (category || '').trim();
 
-  const raw = `${industry || ''} ${category || ''}`
+  // 1. Exact match on industry id/label first (distinguishes Barbería vs Salón cleanly)
+  if (cleanIndustry) {
+    const exactByIndustry = BUSINESS_NICHE_PRESETS.find(
+      (p) => p.id === cleanIndustry || p.label.toLowerCase() === cleanIndustry.toLowerCase()
+    );
+    if (exactByIndustry) return exactByIndustry;
+  }
+
+  // 2. Exact match on category id/label/category (except shared 'Belleza', which falls through to keyword check)
+  if (cleanCategory) {
+    const exactByCategory = BUSINESS_NICHE_PRESETS.find(
+      (p) =>
+        p.id === cleanCategory ||
+        p.label.toLowerCase() === cleanCategory.toLowerCase() ||
+        (cleanCategory.toLowerCase() !== 'belleza' && p.category.toLowerCase() === cleanCategory.toLowerCase())
+    );
+    if (exactByCategory) return exactByCategory;
+  }
+
+  const raw = `${cleanIndustry} ${cleanCategory}`
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
@@ -176,15 +193,13 @@ export const resolveNichePresetFromTenant = (
   if (raw.includes('barber')) {
     return getPresetById('barberia');
   }
-  if (raw.includes('clinic') || raw.includes('salud') || raw.includes('bienestar') || raw.includes('dental') || raw.includes('medic') || raw.includes('consultor')) {
-    if (raw.includes('salud') || raw.includes('clinic') || raw.includes('dental') || raw.includes('medic') || raw.includes('bienestar')) {
-      return getPresetById('clinica');
-    }
+  if (raw.includes('salud') || raw.includes('clinic') || raw.includes('dental') || raw.includes('medic') || raw.includes('bienestar')) {
+    return getPresetById('clinica');
   }
   if (raw.includes('vehic') || raw.includes('auto') || raw.includes('taller') || raw.includes('lavado') || raw.includes('mecan')) {
     return getPresetById('vehiculos');
   }
-  if (raw.includes('fitness') || raw.includes('gimnasio') || raw.includes('entrenador')) {
+  if (raw.includes('fitness') || raw.includes('gimnasio') || raw.includes('gym') || raw.includes('entrenador')) {
     return getPresetById('fitness');
   }
   if (raw.includes('profesional') || raw.includes('asesor') || raw.includes('consultor') || raw.includes('servicio') || raw.includes('otro')) {
