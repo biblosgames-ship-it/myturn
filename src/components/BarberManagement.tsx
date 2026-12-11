@@ -14,6 +14,7 @@ import { compressImage, formatBytes } from '../lib/imageCompression';
 import { BUSINESS_NICHE_PRESETS, getPresetById, resolveNichePresetFromTenant } from '../lib/businessPresets';
 import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
+import { findTitularStaffId } from '../lib/staffOrderUtils';
 import {
   ACCOUNT_TYPE_OPTIONS,
   BankAccount,
@@ -276,15 +277,21 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         const { data: revs } = await supabase.from('reviews').select('*').eq('tenant_id', tenantId).order('created_at', { ascending: false });
         if (revs) setReviews(revs);
 
-        // Fetch Main Staff for Professional Profile management
-        const { data: stData } = await supabase.from('staff_members').select('*').eq('tenant_id', tenantId).limit(1);
+        // Fetch Main Staff (Titular) for Professional Profile management
+        const { data: stData } = await supabase
+          .from('staff_members')
+          .select('*')
+          .eq('tenant_id', tenantId)
+          .order('created_at', { ascending: true });
         if (stData && stData.length > 0) {
-          setMainStaffId(stData[0].id);
-          setStaffImageUrl(stData[0].image_url || '');
+          const titularId = findTitularStaffId(stData as any[], tenant as any);
+          const titularRow = stData.find((s: any) => s.id === titularId) || stData[0];
+          setMainStaffId(titularRow.id);
+          setStaffImageUrl(titularRow.image_url || '');
           setBrand(prev => ({ 
             ...prev, 
-            professionalName: stData[0].name || '', 
-            professionalTitle: stData[0].role || '' 
+            professionalName: titularRow.name || '', 
+            professionalTitle: titularRow.role || '' 
           }));
         }
       }

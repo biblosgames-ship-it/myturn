@@ -16,6 +16,7 @@ import { AnalyticChart } from './ui/AnalyticChart';
 import { PricingPlans } from './PricingPlans';
 import { BankAccountsSharePanel } from './BankAccountsSharePanel';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
+import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 import { MessageCircle, Play, Check, X, TrendingUp, LayoutDashboard, Settings, Share2, Copy, QrCode, Plus, Calendar, Package, Wallet, Users, Clock, Scissors, ChevronRight, Search, CheckCircle2, Pause, AlertCircle, LogOut, Printer, HelpCircle, MoreVertical, CreditCard, Shield, ShieldAlert, Lock, User, BarChart2, FileText, Download, Edit, Trash2, LifeBuoy, Send, Building, Layers, Bell, BellOff, Rocket, Star, Crown, Zap, Sparkles, ShoppingBag, Phone } from 'lucide-react';
 
@@ -302,9 +303,10 @@ const AgendaCalendarView: React.FC<{
 
 interface BarberDashboardProps {
   onSwitchToAdmin?: () => void;
+  initialTenantId?: string | null;
 }
 
-export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmin }) => {
+export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmin, initialTenantId }) => {
   const [activeTab, setActiveTab] = useState<'queue' | 'agenda' | 'finance' | 'inventory' | 'management' | 'staff' | 'stations' | 'profile' | 'customers' | 'messages' | 'pricing'>('queue');
   const [showOnboardingTour, setShowOnboardingTour] = useState(() => {
     return localStorage.getItem('myturn_new_business_onboarding') === 'true';
@@ -504,7 +506,13 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
 
   // Supabase Real-time Sync for Appointments
   useEffect(() => {
-    if (!tenantId) return;
+    if (!tenantId) {
+      setAppointments([]);
+      return;
+    }
+
+    // Clear any previous tenant's appointments immediately before fetching the active tenant
+    setAppointments([]);
 
     const fetchAppointments = async () => {
       const { data, error } = await supabase
@@ -544,7 +552,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
 
     fetchAppointments();
 
-    const channel = supabase.channel('realtime:appointments')
+    const channel = supabase.channel(`realtime:appointments:${tenantId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments', filter: `tenant_id=eq.${tenantId}` }, (payload) => {
          if (payload.eventType === 'INSERT') {
            const newApt = payload.new as any;
@@ -614,9 +622,9 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             setUserRole(resolvedRole);
           }
 
-          // Only JWT-verified Global Admins may impersonate a selected tenant from SuperAdminDashboard
+          // Only JWT-verified Global Admins may impersonate a selected tenant from SuperAdminDashboard or newly created business
           const saTenantId = isGlobalAdmin
-            ? localStorage.getItem('myturn_superadmin_selected_tenant')
+            ? (initialTenantId || localStorage.getItem('myturn_superadmin_selected_tenant'))
             : null;
           const allowedBusinessRoles = ['owner', 'barber', 'staff', 'receptionist', 'superadmin'];
           const hasBusinessAccess =
@@ -833,14 +841,19 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
 
     const loadMetadata = async () => {
       try {
-        // 1. Fetch Staff (Always filter by current tenantId!)
-        const { data: staffData } = await supabase
-          .from('staff_members')
-          .select('*')
-          .eq('tenant_id', tenantId);
+        // 1. Fetch Tenant Info & Staff in parallel so Staff is ordered with Titular FIRST
+        const [{ data: tenant }, { data: staffData }] = await Promise.all([
+          supabase.from('tenants').select('*').eq('id', tenantId).single(),
+          supabase
+            .from('staff_members')
+            .select('*')
+            .eq('tenant_id', tenantId)
+            .order('created_at', { ascending: true })
+        ]);
           
         if (staffData) {
-          const mappedStaff: StaffMember[] = staffData.map((s: any) => ({
+          const sortedRawStaff = sortStaffTitularFirst(staffData as any[], (tenant || {}) as any);
+          const mappedStaff: StaffMember[] = sortedRawStaff.map((s: any) => ({
             id: s.id,
             name: s.name,
             role: s.role || 'Especialista',
@@ -854,7 +867,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
           setStaff(mappedStaff);
           
           const firstServicePro = mappedStaff.find((s) => s.accessRole !== 'receptionist') || mappedStaff[0];
-          // Auto-select first professional for walk-ins if none selected
+          // Auto-select first professional (Titular) for walk-ins if none selected
           setNewClient(prev => ({ 
             ...prev, 
             staffId: prev.staffId || (firstServicePro ? firstServicePro.id : '') 
@@ -897,8 +910,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
           console.warn("Could not fetch store products:", prodErr);
         }
 
-        // 3. Fetch Tenant Info
-        const { data: tenant } = await supabase.from('tenants').select('*').eq('id', tenantId).single();
+        // 3. Apply Tenant Info
         if (tenant) {
           setIsOpen(tenant.is_open ?? true);
           setIsPaused(tenant.is_paused ?? false);

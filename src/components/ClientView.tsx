@@ -6,6 +6,7 @@ import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
 import { getBusinessHoursInfo } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
+import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
 
 // Helper to get local date in YYYY-MM-DD format
 const getLocalDateStr = (d?: Date) => {
@@ -36,6 +37,8 @@ interface BusinessData {
   schedule?: any[];
   customPromotions?: { id: string; title: string; subtitle?: string; badge?: string; link?: string; image_url?: string; is_active: boolean }[];
   showGlobalAds?: boolean;
+  ownerEmail?: string | null;
+  ownerRaw?: string | null;
 }
 
 const QueueItem: React.FC<{ item: any; isGlobalPaused: boolean; displayPos?: number; showStaffBadge?: boolean }> = ({ item, isGlobalPaused, displayPos, showStaffBadge }) => {
@@ -143,7 +146,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const [futureAppointments, setFutureAppointments] = useState<any[]>([]);
   const [isGlobalPaused, setIsGlobalPaused] = useState(false);
   const [queueItems, setQueueItems] = useState<any[]>([]);
-  const [businessStaff, setBusinessStaff] = useState<{ id: string; name: string; role: string; imageUrl?: string; isActive: boolean }[]>([]);
+  const [businessStaff, setBusinessStaff] = useState<{ id: string; name: string; role: string; imageUrl?: string; isActive: boolean; isTitular?: boolean }[]>([]);
   const [selectedQueueStaffId, setSelectedQueueStaffId] = useState<string>('all');
   const [notFound, setNotFound] = useState(false);
   const [isLinking, setIsLinking] = useState(false);
@@ -486,13 +489,14 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             icon: s.icon || 'Scissors'
           })) : [];
 
-          // Fetch Solo Professional Photo (latest one)
+          // Fetch Titular Professional Photo (always prefer business owner/titular, not newest employee)
           const { data: stData } = await supabase.from('staff_members')
-            .select('image_url')
+            .select('*')
             .eq('tenant_id', tenant.id)
-            .order('created_at', { ascending: false })
-            .limit(1);
-          const profPhoto = stData && stData[0] ? stData[0].image_url : null;
+            .order('created_at', { ascending: true });
+          const titularStaffId = stData && stData.length > 0 ? findTitularStaffId(stData as any[], tenant as any) : null;
+          const titularStaffRow = stData?.find((s: any) => s.id === titularStaffId) || stData?.[0];
+          const profPhoto = titularStaffRow ? titularStaffRow.image_url : null;
 
           setDbBusiness({
             id: tenant.id,
@@ -515,7 +519,9 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             isOpen: tenant.is_open ?? true,
             schedule: tenant.schedule || [],
             customPromotions: tenant.custom_promotions || [],
-            showGlobalAds: tenant.show_global_ads ?? true
+            showGlobalAds: tenant.show_global_ads ?? true,
+            ownerEmail: tenant.owner_email || null,
+            ownerRaw: tenant.owner || null
           });
           if (tenant.is_paused !== undefined) {
             setIsGlobalPaused(Boolean(tenant.is_paused));
@@ -599,18 +605,24 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
       const { data: staffRows } = await supabase
         .from('staff_members')
         .select('*')
-        .eq('tenant_id', dbBusiness.id);
+        .eq('tenant_id', dbBusiness.id)
+        .order('created_at', { ascending: true });
 
-      const activePros = (staffRows || [])
-        .filter((s: any) => s.access_role !== 'receptionist')
-        .map((s: any) => ({
-          id: s.id,
-          name: s.name,
-          role: s.role || 'Profesional',
-          imageUrl: s.image_url || undefined,
-          isActive: s.is_active !== false
-        }))
-        .sort((a: any, b: any) => Number(b.isActive) - Number(a.isActive));
+      const activePros = sortStaffTitularFirst(
+        (staffRows || []).filter((s: any) => s.access_role !== 'receptionist'),
+        {
+          owner_email: dbBusiness.ownerEmail,
+          owner: dbBusiness.ownerRaw,
+          professional_name: dbBusiness.professional,
+        }
+      ).map((s: any) => ({
+        id: s.id,
+        name: s.name,
+        role: s.role || 'Profesional',
+        imageUrl: s.image_url || undefined,
+        isActive: s.is_active !== false,
+        isTitular: s.isTitular,
+      }));
       setBusinessStaff(activePros);
 
       if (appts) {
@@ -2016,8 +2028,15 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                               </span>
                             )}
                             <div style={{ minWidth: 0 }}>
-                              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {pro.name}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {pro.name}
+                                </span>
+                                {pro.isTitular && (
+                                  <span style={{ fontSize: '0.58rem', fontWeight: 900, padding: '0.08rem 0.38rem', borderRadius: '999px', background: 'rgba(245,158,11,0.16)', color: 'var(--primary)', textTransform: 'uppercase' }}>
+                                    ★ Titular
+                                  </span>
+                                )}
                               </div>
                               <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
                                 {pro.role}

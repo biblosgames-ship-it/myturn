@@ -21,11 +21,18 @@ import {
   Store,
   Trash2,
   User,
-  Phone
+  Phone,
+  Coffee,
+  MapPin,
+  Navigation,
+  Palette,
+  Camera,
+  LogOut
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { isGlobalAdminEmail } from '../lib/adminConfig';
-import { compressImage } from '../lib/imageCompression';
+import { compressImage, formatBytes } from '../lib/imageCompression';
+import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 import {
   BUSINESS_NICHE_PRESETS,
   StarterService,
@@ -33,6 +40,12 @@ import {
   slugifyBusinessName
 } from '../lib/businessPresets';
 import { NicheIcon } from './ui/NicheIcon';
+
+type WizardService = StarterService & { priceMax?: number | null };
+
+const BRAND_COLOR_PRESETS = ['#f59e0b', '#10b981', '#3b82f6', '#ec4899', '#8b5cf6', '#ef4444', '#06b6d4', '#f97316'];
+const WEEKDAYS_LUNCH_DEFAULT = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+const ALL_WEEK_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 
 interface GuidedBusinessSetupProps {
   initialBusinessName?: string;
@@ -101,6 +114,7 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
   // Step 1: Account State
   const [authUser, setAuthUser] = useState<any>(null);
   const [tenantId, setTenantId] = useState<string | null>(null);
+  const [existingBusinessName, setExistingBusinessName] = useState<string | null>(null);
   const [ownerFullName, setOwnerFullName] = useState<string>(storedDraft?.ownerFullName || '');
   const [email, setEmail] = useState<string>(storedDraft?.email || '');
   const [password, setPassword] = useState('');
@@ -108,7 +122,7 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
   const [authError, setAuthError] = useState('');
   const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false);
 
-  // Step 2: Business Identity State
+  // Step 2: Business Identity & Full Branding State
   const [nicheId, setNicheId] = useState<string>(startNicheId);
   const [businessName, setBusinessName] = useState<string>(
     storedDraft?.businessName || initialBusinessName || storedPrefill?.businessName || ''
@@ -117,25 +131,51 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
     storedDraft?.customSlug || slugifyBusinessName(storedDraft?.businessName || initialBusinessName || storedPrefill?.businessName || '')
   );
   const [slugTouched, setSlugTouched] = useState<boolean>(Boolean(storedDraft?.slugTouched));
+  const [professionalTitle, setProfessionalTitle] = useState<string>(
+    storedDraft?.professionalTitle || startPreset.defaultProfessionalTitle
+  );
+  const [slogan, setSlogan] = useState<string>(
+    storedDraft?.slogan || startPreset.defaultSlogan
+  );
+  const [brandColor, setBrandColor] = useState<string>(storedDraft?.brandColor || '#f59e0b');
   const [whatsappPhone, setWhatsappPhone] = useState<string>(storedDraft?.whatsappPhone || '');
   const [address, setAddress] = useState<string>(storedDraft?.address || '');
+  const [mapUrl, setMapUrl] = useState<string>(storedDraft?.mapUrl || '');
+  const [latitude, setLatitude] = useState<number | null>(storedDraft?.latitude ?? null);
+  const [longitude, setLongitude] = useState<number | null>(storedDraft?.longitude ?? null);
+  const [isLocatingGps, setIsLocatingGps] = useState<boolean>(false);
   const [logoFile, setLogoFile] = useState<File | null>(null);
-  const [logoPreview, setLogoPreview] = useState<string>('');
+  const [logoPreview, setLogoPreview] = useState<string>(storedDraft?.logoUrlInput || '');
+  const [logoUrlInput, setLogoUrlInput] = useState<string>(storedDraft?.logoUrlInput || '');
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState<string>(storedDraft?.coverUrlInput || '');
+  const [coverUrlInput, setCoverUrlInput] = useState<string>(storedDraft?.coverUrlInput || '');
+  const [coverNotice, setCoverNotice] = useState<string | null>(null);
+  const [staffPhotoFile, setStaffPhotoFile] = useState<File | null>(null);
+  const [staffPhotoPreview, setStaffPhotoPreview] = useState<string>('');
 
   // Step 3: Services State
-  const [services, setServices] = useState<StarterService[]>(
+  const [services, setServices] = useState<WizardService[]>(
     Array.isArray(storedDraft?.services) && storedDraft.services.length > 0
       ? storedDraft.services
       : startPreset.services.map((s) => ({ ...s, enabled: true }))
   );
 
-  // Step 4: Schedule State
+  // Step 4: Schedule & Lunch Break State
   const [openTime, setOpenTime] = useState<string>(storedDraft?.openTime || '09:00');
   const [closeTime, setCloseTime] = useState<string>(storedDraft?.closeTime || '19:00');
   const [scheduleDays, setScheduleDays] = useState<DaySchedule[]>(
     Array.isArray(storedDraft?.scheduleDays) && storedDraft.scheduleDays.length === 7
       ? storedDraft.scheduleDays
       : DEFAULT_DAYS
+  );
+  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[] }>(
+    storedDraft?.lunchBreak || {
+      start: '13:00',
+      end: '14:00',
+      enabled: false,
+      days: [...WEEKDAYS_LUNCH_DEFAULT]
+    }
   );
   const [savingBusiness, setSavingBusiness] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -153,13 +193,22 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
           customSlug,
           slugTouched,
           ownerFullName,
+          professionalTitle,
+          slogan,
+          brandColor,
+          logoUrlInput,
+          coverUrlInput,
           email,
           whatsappPhone,
           address,
+          mapUrl,
+          latitude,
+          longitude,
           services,
           openTime,
           closeTime,
-          scheduleDays
+          scheduleDays,
+          lunchBreak
         })
       );
     } catch {
@@ -172,13 +221,22 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
     customSlug,
     slugTouched,
     ownerFullName,
+    professionalTitle,
+    slogan,
+    brandColor,
+    logoUrlInput,
+    coverUrlInput,
     email,
     whatsappPhone,
     address,
+    mapUrl,
+    latitude,
+    longitude,
     services,
     openTime,
     closeTime,
-    scheduleDays
+    scheduleDays,
+    lunchBreak
   ]);
 
   // Step 5: Launch & Share State
@@ -228,37 +286,48 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
           if (metaName && !ownerFullName) setOwnerFullName(metaName);
           if (session.user.phone && !whatsappPhone) setWhatsappPhone(session.user.phone);
 
-          // Fetch existing linked tenant if already created
+          // Fetch existing linked tenant only for non-admin accounts.
+          // Global Admins ALWAYS create a fresh new business so they never overwrite an existing tenant or inherit its appointments.
+          const isAdminSession = isGlobalAdminEmail(session.user.email);
           const { data: userRow } = await supabase
             .from('users')
             .select('tenant_id, full_name, phone')
             .eq('id', session.user.id)
             .maybeSingle();
 
-          if (userRow?.full_name && !storedDraft?.ownerFullName) setOwnerFullName(userRow.full_name);
-          if (userRow?.phone && !storedDraft?.whatsappPhone) setWhatsappPhone(userRow.phone);
+          if (!isAdminSession) {
+            if (userRow?.full_name && !storedDraft?.ownerFullName) setOwnerFullName(userRow.full_name);
+            if (userRow?.phone && !storedDraft?.whatsappPhone) setWhatsappPhone(userRow.phone);
 
-          if (userRow?.tenant_id) {
-            setTenantId(userRow.tenant_id);
-            const { data: existingTenant } = await supabase
-              .from('tenants')
-              .select('name, slug')
-              .eq('id', userRow.tenant_id)
-              .maybeSingle();
+            if (userRow?.tenant_id) {
+              setTenantId(userRow.tenant_id);
+              const { data: existingTenant } = await supabase
+                .from('tenants')
+                .select('name, slug')
+                .eq('id', userRow.tenant_id)
+                .maybeSingle();
 
-            if (existingTenant) {
-              // Only prefill from DB if user didn't pass a fresher name or draft
-              if (
-                !storedDraft?.businessName &&
-                !initialBusinessName &&
-                !storedPrefill?.businessName &&
-                existingTenant.name &&
-                !existingTenant.name.startsWith('Barbería de ') &&
-                !existingTenant.name.startsWith('Negocio de ')
-              ) {
-                setBusinessName(existingTenant.name);
+              if (existingTenant) {
+                if (existingTenant.name) {
+                  setExistingBusinessName(existingTenant.name);
+                }
+                // Only prefill from DB if user didn't pass a fresher name or draft
+                if (
+                  !storedDraft?.businessName &&
+                  !initialBusinessName &&
+                  !storedPrefill?.businessName &&
+                  existingTenant.name &&
+                  !existingTenant.name.startsWith('Barbería de ') &&
+                  !existingTenant.name.startsWith('Negocio de ')
+                ) {
+                  setBusinessName(existingTenant.name);
+                }
               }
             }
+          } else {
+            // SuperAdmin creating a new business: ensure tenantId starts clean
+            setTenantId(null);
+            setExistingBusinessName(null);
           }
           // Skip Step 1 if already authenticated, but preserve restored Step 2/3/4
           setStep((prev) => (prev === 1 ? 2 : prev));
@@ -442,11 +511,18 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
     }
   };
 
-  // Step 2: Handle Niche Selection (also loads matching starter services!)
+  // Step 2: Handle Niche Selection (also loads matching starter services, title & slogan!)
   const handleSelectNiche = (id: string) => {
-    setNicheId(id);
+    const prevPreset = getPresetById(nicheId);
     const preset = getPresetById(id);
+    setNicheId(id);
     setServices(preset.services.map((s) => ({ ...s, enabled: true })));
+    if (!professionalTitle.trim() || professionalTitle === prevPreset.defaultProfessionalTitle) {
+      setProfessionalTitle(preset.defaultProfessionalTitle);
+    }
+    if (!slogan.trim() || slogan === prevPreset.defaultSlogan) {
+      setSlogan(preset.defaultSlogan);
+    }
   };
 
   const handleLogoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -456,11 +532,68 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       const compressed = await compressImage(rawFile, { maxWidth: 512, maxHeight: 512, quality: 0.82 });
       setLogoFile(compressed.file);
       setLogoPreview(compressed.previewUrl);
+      setLogoUrlInput('');
     } catch {
       const safeFile = new File([await rawFile.arrayBuffer()], rawFile.name, { type: rawFile.type });
       setLogoFile(safeFile);
       setLogoPreview(URL.createObjectURL(safeFile));
+      setLogoUrlInput('');
     }
+  };
+
+  const handleCoverPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+    try {
+      const compressed = await compressImage(rawFile, { maxWidth: 1200, maxHeight: 720, quality: 0.82 });
+      setCoverFile(compressed.file);
+      setCoverPreview(compressed.previewUrl);
+      setCoverUrlInput('');
+      setCoverNotice(`✓ ${formatBytes(compressed.originalSize)} → ${formatBytes(compressed.compressedSize)} (-${compressed.savingsPercent}%)`);
+    } catch {
+      const safeFile = new File([await rawFile.arrayBuffer()], rawFile.name, { type: rawFile.type });
+      setCoverFile(safeFile);
+      setCoverPreview(URL.createObjectURL(safeFile));
+      setCoverUrlInput('');
+      setCoverNotice(null);
+    }
+  };
+
+  const handleStaffPhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+    try {
+      const compressed = await compressImage(rawFile, { maxWidth: 512, maxHeight: 512, quality: 0.82 });
+      setStaffPhotoFile(compressed.file);
+      setStaffPhotoPreview(compressed.previewUrl);
+    } catch {
+      const safeFile = new File([await rawFile.arrayBuffer()], rawFile.name, { type: rawFile.type });
+      setStaffPhotoFile(safeFile);
+      setStaffPhotoPreview(URL.createObjectURL(safeFile));
+    }
+  };
+
+  const handleDetectGps = () => {
+    if (!navigator.geolocation) {
+      alert('Tu navegador no soporta ubicación GPS.');
+      return;
+    }
+    setIsLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setLatitude(lat);
+        setLongitude(lng);
+        setMapUrl(buildGoogleMapsUrl(lat, lng));
+        setIsLocatingGps(false);
+      },
+      () => {
+        setIsLocatingGps(false);
+        alert('No pudimos obtener tu ubicación GPS. Puedes pegar el enlace de Google Maps manualmente.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   // Step 4: Quick schedule presets
@@ -521,8 +654,8 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         })
         .eq('id', currentUser.id);
 
-      // Optional logo upload (copy into RAM blob + sanitized extension so mobile uploads never fail)
-      let uploadedLogoUrl: string | undefined;
+      // Optional logo upload (file or direct URL)
+      let uploadedLogoUrl: string | undefined = logoUrlInput.trim() || undefined;
       if (logoFile) {
         try {
           const rawExt = (logoFile.name.split('.').pop() || 'webp').toLowerCase();
@@ -543,6 +676,55 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         }
       }
 
+      // Optional cover / background photo upload (file or direct URL)
+      let uploadedCoverUrl: string | undefined = coverUrlInput.trim() || undefined;
+      if (coverFile) {
+        try {
+          const rawExt = (coverFile.name.split('.').pop() || 'webp').toLowerCase();
+          const ext = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'webp';
+          const coverPath = `${activeTenantId}_cover.${ext}`;
+          const coverBytes = new Blob([await coverFile.arrayBuffer()], { type: coverFile.type || 'image/webp' });
+          const { error: covErr } = await supabase.storage
+            .from('logos')
+            .upload(coverPath, coverBytes, { upsert: true, contentType: coverFile.type || 'image/webp' });
+          if (!covErr) {
+            const { data: { publicUrl: coverPublic } } = supabase.storage
+              .from('logos')
+              .getPublicUrl(coverPath);
+            uploadedCoverUrl = `${coverPublic}?t=${Date.now()}`;
+          }
+        } catch (covErr) {
+          console.warn('Cover upload skipped:', covErr);
+        }
+      }
+
+      // Optional titular professional photo upload
+      let uploadedStaffPhotoUrl: string | undefined;
+      if (staffPhotoFile) {
+        try {
+          const rawExt = (staffPhotoFile.name.split('.').pop() || 'webp').toLowerCase();
+          const ext = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'webp';
+          const staffPath = `${activeTenantId}/titular_${Date.now()}.${ext}`;
+          const staffBytes = new Blob([await staffPhotoFile.arrayBuffer()], { type: staffPhotoFile.type || 'image/webp' });
+          const { error: stUpErr } = await supabase.storage
+            .from('staff-avatars')
+            .upload(staffPath, staffBytes, { upsert: true, contentType: staffPhotoFile.type || 'image/webp' });
+          if (!stUpErr) {
+            const { data: { publicUrl: staffPublic } } = supabase.storage
+              .from('staff-avatars')
+              .getPublicUrl(staffPath);
+            uploadedStaffPhotoUrl = `${staffPublic}?t=${Date.now()}`;
+          }
+        } catch (staffImgErr) {
+          console.warn('Staff photo upload skipped:', staffImgErr);
+        }
+      }
+
+      // Parse coordinates from mapUrl if GPS was not pressed
+      const parsedCoords = parseCoordsFromMapUrl(mapUrl);
+      const finalLat = latitude ?? parsedCoords?.lat ?? null;
+      const finalLng = longitude ?? parsedCoords?.lng ?? null;
+
       // Normalize schedule using selected openTime / closeTime
       const finalSchedule = scheduleDays.map((d) => ({
         day: d.day,
@@ -561,10 +743,15 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         category: activePreset.category,
         industry: activePreset.label,
         professional_name: ownerFullName.trim() || businessName.trim(),
-        professional_title: activePreset.defaultProfessionalTitle,
-        slogan: activePreset.defaultSlogan,
+        professional_title: professionalTitle.trim() || activePreset.defaultProfessionalTitle,
+        slogan: slogan.trim() || activePreset.defaultSlogan,
+        color: brandColor || '#f59e0b',
         address: address.trim() || null,
+        map_url: mapUrl.trim() || null,
+        latitude: finalLat,
+        longitude: finalLng,
         schedule: finalSchedule,
+        lunch_break: lunchBreak,
         closing_time: closeTime,
         is_open: true,
         booking_mode: 'online',
@@ -573,6 +760,9 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       };
       if (uploadedLogoUrl) {
         tenantPayload.logo_url = uploadedLogoUrl;
+      }
+      if (uploadedCoverUrl) {
+        tenantPayload.cover_url = uploadedCoverUrl;
       }
 
       let { error: tErr } = await supabase
@@ -590,14 +780,23 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         tErr = retry.error;
       }
 
-      // Fallback if logo_url column differs
-      if (tErr && tErr.message?.includes('logo_url') && uploadedLogoUrl) {
-        const { logo_url: _drop, ...restPayload } = tenantPayload;
-        const retryLogo = await supabase
+      // Fallback if newer optional columns differ
+      if (tErr) {
+        const fallbackPayload: any = { ...tenantPayload, slug: resolvedSlug };
+        if (tErr.message?.includes('cover_url')) delete fallbackPayload.cover_url;
+        if (tErr.message?.includes('latitude') || tErr.message?.includes('longitude')) {
+          delete fallbackPayload.latitude;
+          delete fallbackPayload.longitude;
+        }
+        if (tErr.message?.includes('logo_url') && uploadedLogoUrl) {
+          delete fallbackPayload.logo_url;
+          fallbackPayload.logo = uploadedLogoUrl;
+        }
+        const retryClean = await supabase
           .from('tenants')
-          .update({ ...restPayload, slug: resolvedSlug, logo: uploadedLogoUrl })
+          .update(fallbackPayload)
           .eq('id', activeTenantId);
-        tErr = retryLogo.error;
+        tErr = retryClean.error;
       }
 
       if (tErr) throw tErr;
@@ -614,40 +813,66 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
         }
       }
 
-      // Save enabled services
+      // Save enabled services (including optional price_max range)
       const activeServices = services.filter((s) => s.enabled !== false && s.name.trim());
       if (activeServices.length > 0) {
-        // Clear any empty placeholder services first so no duplicates accumulate
         await supabase.from('services').delete().eq('tenant_id', activeTenantId);
         const rows = activeServices.map((s) => ({
           id: crypto.randomUUID(),
           tenant_id: activeTenantId,
           name: s.name.trim(),
           price: Number(s.price) || 0,
+          price_max: s.priceMax && Number(s.priceMax) > Number(s.price) ? Number(s.priceMax) : null,
           duration_minutes: Number(s.duration) || 30,
           icon: s.icon || 'Scissors',
           capacity: 1
         }));
         const { error: srvErr } = await supabase.from('services').insert(rows);
-        if (srvErr) {
+        if (srvErr && srvErr.message?.includes('price_max')) {
+          const rowsWithoutMax = rows.map(({ price_max: _drop, ...rest }) => rest);
+          await supabase.from('services').insert(rowsWithoutMax);
+        } else if (srvErr) {
           console.warn('Service insert notice:', srvErr);
         }
       }
 
-      // Ensure main staff member exists for booking flow
+      // Ensure main staff member (Titular) exists with email & optional photo
       try {
         const { data: existingStaff } = await supabase
           .from('staff_members')
           .select('id')
           .eq('tenant_id', activeTenantId)
+          .order('created_at', { ascending: true })
           .limit(1);
+        const titularName = ownerFullName.trim() || businessName.trim();
+        const titularRole = professionalTitle.trim() || activePreset.defaultProfessionalTitle;
         if (!existingStaff || existingStaff.length === 0) {
-          await supabase.from('staff_members').insert({
+          const staffInsert: any = {
             tenant_id: activeTenantId,
-            name: ownerFullName.trim() || businessName.trim(),
-            role: activePreset.defaultProfessionalTitle,
-            commission_rate: 100
-          });
+            name: titularName,
+            role: titularRole,
+            commission_rate: 100,
+            email: currentUser.email?.toLowerCase().trim() || null,
+            user_id: currentUser.id,
+            access_role: 'professional',
+            is_active: true,
+          };
+          if (uploadedStaffPhotoUrl) staffInsert.image_url = uploadedStaffPhotoUrl;
+          const { error: stInsErr } = await supabase.from('staff_members').insert(staffInsert);
+          if (stInsErr) {
+            await supabase.from('staff_members').insert({
+              tenant_id: activeTenantId,
+              name: titularName,
+              role: titularRole,
+              commission_rate: 100,
+              ...(uploadedStaffPhotoUrl ? { image_url: uploadedStaffPhotoUrl } : {})
+            });
+          }
+        } else if (uploadedStaffPhotoUrl) {
+          await supabase
+            .from('staff_members')
+            .update({ name: titularName, role: titularRole, image_url: uploadedStaffPhotoUrl })
+            .eq('id', existingStaff[0].id);
         }
       } catch (staffErr) {
         console.warn('Starter staff creation notice:', staffErr);
@@ -661,6 +886,9 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       localStorage.removeItem('myturn_new_business_onboarding');
       localStorage.setItem('myturn_business_tour_completed', 'true');
       localStorage.setItem('myturn_active_business_slug', resolvedSlug);
+      if (isGlobalAdminEmail(currentUser.email)) {
+        localStorage.setItem('myturn_superadmin_selected_tenant', activeTenantId);
+      }
 
       setPublishedSlug(resolvedSlug);
       setStep(5);
@@ -1016,15 +1244,62 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
             <div className="animate-fade-in">
               <div style={{ marginBottom: '1.5rem' }}>
                 <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#fbbf24', textTransform: 'uppercase' }}>
-                  Paso 2 • Tu Negocio
+                  Paso 2 • Tu Negocio y Marca
                 </span>
                 <h2 style={{ fontSize: '1.6rem', fontWeight: 900, margin: '0.25rem 0 0.35rem' }}>
-                  ¿Cómo se llama tu negocio?
+                  Personaliza tu negocio
                 </h2>
                 <p style={{ color: '#a1a1aa', fontSize: '0.88rem', margin: 0 }}>
-                  Elige tu rubro para pre-cargarte servicios listos y crear tu enlace propio.
+                  Elige tu categoría, sube tu logo e imagen de portada y define tu identidad.
                 </p>
               </div>
+
+              {existingBusinessName && (
+                <div
+                  style={{
+                    padding: '0.85rem 1rem',
+                    borderRadius: '12px',
+                    background: 'rgba(245, 158, 11, 0.1)',
+                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                    marginBottom: '1.15rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ fontSize: '0.78rem', color: '#fde68a', lineHeight: 1.4, flex: 1 }}>
+                    Esta cuenta ya administra <strong>{existingBusinessName}</strong>. Si quieres crear un negocio completamente aparte, cierra sesión y usa otro correo.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await supabase.auth.signOut();
+                      setAuthUser(null);
+                      setTenantId(null);
+                      setExistingBusinessName(null);
+                      setStep(1);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      padding: '0.42rem 0.7rem',
+                      borderRadius: '8px',
+                      border: '1px solid rgba(245,158,11,0.45)',
+                      background: 'rgba(0,0,0,0.35)',
+                      color: '#fbbf24',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <LogOut size={13} /> Usar otra cuenta
+                  </button>
+                </div>
+              )}
 
               {/* Visual Niche Selector */}
               <div style={{ marginBottom: '1.25rem' }}>
@@ -1192,15 +1467,275 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                   </div>
                 </div>
 
-                {/* Optional Logo Upload (Never blocks a novice!) */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', padding: '0.75rem', borderRadius: '12px', background: 'rgba(255,255,255,0.02)', border: '1px dashed rgba(255,255,255,0.14)' }}>
+                {/* Professional Title & Slogan */}
+                <div className="landing-bento-2" style={{ gap: '0.85rem' }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 800, color: '#d4d4d8', display: 'block', marginBottom: '0.4rem' }}>
+                      TÍTULO / ESPECIALIDAD
+                    </label>
+                    <input
+                      type="text"
+                      value={professionalTitle}
+                      onChange={(e) => setProfessionalTitle(e.target.value)}
+                      placeholder={activePreset.defaultProfessionalTitle}
+                      style={{
+                        width: '100%',
+                        padding: '0.8rem 1rem',
+                        borderRadius: '12px',
+                        background: '#09090b',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        color: '#ffffff',
+                        fontSize: '0.88rem'
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 800, color: '#d4d4d8', display: 'block', marginBottom: '0.4rem' }}>
+                      ESLOGAN / DESCRIPCIÓN CORTA
+                    </label>
+                    <input
+                      type="text"
+                      value={slogan}
+                      onChange={(e) => setSlogan(e.target.value)}
+                      placeholder={activePreset.defaultSlogan}
+                      style={{
+                        width: '100%',
+                        padding: '0.8rem 1rem',
+                        borderRadius: '12px',
+                        background: '#09090b',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        color: '#ffffff',
+                        fontSize: '0.88rem'
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Brand Color Picker */}
+                <div style={{ padding: '0.8rem 0.9rem', borderRadius: '12px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.55rem' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#d4d4d8', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Palette size={14} color={brandColor} /> COLOR PRINCIPAL DE TU MARCA
+                    </span>
+                    <input
+                      type="color"
+                      value={brandColor}
+                      onChange={(e) => setBrandColor(e.target.value)}
+                      style={{ width: '30px', height: '26px', border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                      title="Elegir color personalizado"
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {BRAND_COLOR_PRESETS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setBrandColor(c)}
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '50%',
+                          background: c,
+                          border: brandColor.toLowerCase() === c ? '2.5px solid #ffffff' : '2px solid transparent',
+                          boxShadow: brandColor.toLowerCase() === c ? `0 0 0 2px ${c}` : 'none',
+                          cursor: 'pointer',
+                        }}
+                        title={c}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Logo Upload (File or URL) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', padding: '0.85rem', borderRadius: '12px', background: 'rgba(255,255,255,0.02)', border: '1px dashed rgba(255,255,255,0.16)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem' }}>
+                    <div
+                      style={{
+                        width: '52px',
+                        height: '52px',
+                        borderRadius: '12px',
+                        background: '#09090b',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                        flexShrink: 0
+                      }}
+                    >
+                      {logoPreview ? (
+                        <img src={logoPreview} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        <ImageIcon size={20} color="#71717a" />
+                      )}
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 800 }}>Logo de tu negocio (opcional)</div>
+                      <div style={{ fontSize: '0.72rem', color: '#71717a' }}>Aparece en tu perfil y al compartir por WhatsApp.</div>
+                    </div>
+                    <label
+                      style={{
+                        padding: '0.45rem 0.85rem',
+                        borderRadius: '9px',
+                        background: 'rgba(255,255,255,0.08)',
+                        color: '#ffffff',
+                        fontSize: '0.75rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {logoPreview ? 'Cambiar' : 'Subir logo'}
+                      <input type="file" accept="image/*" onChange={handleLogoPick} style={{ display: 'none' }} />
+                    </label>
+                  </div>
+                  <input
+                    type="url"
+                    value={logoUrlInput}
+                    onChange={(e) => {
+                      setLogoUrlInput(e.target.value);
+                      setLogoFile(null);
+                      setLogoPreview(e.target.value.trim());
+                    }}
+                    placeholder="O pega un enlace directo del logo (https://...)"
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 0.8rem',
+                      borderRadius: '9px',
+                      background: '#09090b',
+                      border: '1px solid rgba(255,255,255,0.09)',
+                      color: '#d4d4d8',
+                      fontSize: '0.76rem'
+                    }}
+                  />
+                </div>
+
+                {/* Cover / Background Photo Upload + Live Directory Card Preview */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem', padding: '0.85rem', borderRadius: '14px', background: 'rgba(255,255,255,0.02)', border: '1px dashed rgba(245,158,11,0.35)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#ffffff' }}>Imagen de Fondo / Portada del Local</div>
+                      <div style={{ fontSize: '0.72rem', color: '#a1a1aa' }}>Se muestra en la portada de tu negocio y en el directorio de clientes.</div>
+                    </div>
+                    <label
+                      style={{
+                        padding: '0.48rem 0.9rem',
+                        borderRadius: '9px',
+                        background: 'rgba(245,158,11,0.16)',
+                        border: '1px solid rgba(245,158,11,0.45)',
+                        color: '#fbbf24',
+                        fontSize: '0.75rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      <Camera size={14} /> {coverPreview ? 'Cambiar portada' : 'Subir portada'}
+                      <input type="file" accept="image/*" onChange={handleCoverPick} style={{ display: 'none' }} />
+                    </label>
+                  </div>
+
+                  {/* Live Card Preview */}
+                  <div
+                    style={{
+                      position: 'relative',
+                      height: '132px',
+                      borderRadius: '12px',
+                      overflow: 'hidden',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      background: coverPreview
+                        ? '#09090b'
+                        : `linear-gradient(135deg, ${brandColor}33 0%, #18181b 65%, #09090b 100%)`,
+                      display: 'flex',
+                      alignItems: 'flex-end',
+                      padding: '0.8rem',
+                    }}
+                  >
+                    {coverPreview && (
+                      <img
+                        src={coverPreview}
+                        alt="Portada del local"
+                        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    )}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        background: 'linear-gradient(180deg, rgba(9,9,11,0.18) 0%, rgba(9,9,11,0.88) 100%)',
+                      }}
+                    />
+                    <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, width: '100%' }}>
+                      <div
+                        style={{
+                          width: '44px',
+                          height: '44px',
+                          borderRadius: '50%',
+                          overflow: 'hidden',
+                          background: '#18181b',
+                          border: `2px solid ${brandColor}`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          fontWeight: 900,
+                          color: brandColor,
+                        }}
+                      >
+                        {logoPreview ? (
+                          <img src={logoPreview} alt="Logo preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : (
+                          (businessName || 'M').charAt(0).toUpperCase()
+                        )}
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 900, fontSize: '0.95rem', color: '#ffffff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {businessName.trim() || activePreset.defaultBusinessName}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: '#d4d4d8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {activePreset.label} • {slogan.trim() || activePreset.defaultSlogan}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {coverNotice && (
+                    <div style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 700 }}>{coverNotice}</div>
+                  )}
+
+                  <input
+                    type="url"
+                    value={coverUrlInput}
+                    onChange={(e) => {
+                      setCoverUrlInput(e.target.value);
+                      setCoverFile(null);
+                      setCoverPreview(e.target.value.trim());
+                    }}
+                    placeholder="O pega un enlace directo de la imagen de portada (https://...)"
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 0.8rem',
+                      borderRadius: '9px',
+                      background: '#09090b',
+                      border: '1px solid rgba(255,255,255,0.09)',
+                      color: '#d4d4d8',
+                      fontSize: '0.76rem'
+                    }}
+                  />
+                </div>
+
+                {/* Optional Titular Professional Photo */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', padding: '0.75rem', borderRadius: '12px', background: 'rgba(255,255,255,0.02)', border: '1px dashed rgba(255,255,255,0.14)' }}>
                   <div
                     style={{
                       width: '48px',
                       height: '48px',
-                      borderRadius: '12px',
+                      borderRadius: '50%',
                       background: '#09090b',
-                      border: '1px solid rgba(255,255,255,0.1)',
+                      border: '1px solid rgba(255,255,255,0.12)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1208,15 +1743,15 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                       flexShrink: 0
                     }}
                   >
-                    {logoPreview ? (
-                      <img src={logoPreview} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    {staffPhotoPreview ? (
+                      <img src={staffPhotoPreview} alt="Titular" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     ) : (
-                      <ImageIcon size={20} color="#71717a" />
+                      <User size={20} color="#71717a" />
                     )}
                   </div>
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>Logo de tu negocio (opcional)</div>
-                    <div style={{ fontSize: '0.72rem', color: '#71717a' }}>Si no tienes uno ahora, puedes subirlo después.</div>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>Foto del profesional titular (opcional)</div>
+                    <div style={{ fontSize: '0.72rem', color: '#71717a' }}>Aparecerá al elegir profesional y en tu perfil principal.</div>
                   </div>
                   <label
                     style={{
@@ -1226,11 +1761,12 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                       color: '#ffffff',
                       fontSize: '0.75rem',
                       fontWeight: 700,
-                      cursor: 'pointer'
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
                     }}
                   >
-                    Subir
-                    <input type="file" accept="image/*" onChange={handleLogoPick} style={{ display: 'none' }} />
+                    {staffPhotoPreview ? 'Cambiar' : 'Subir foto'}
+                    <input type="file" accept="image/*" onChange={handleStaffPhotoPick} style={{ display: 'none' }} />
                   </label>
                 </div>
 
@@ -1319,10 +1855,10 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                       )}
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.55rem' }}>
                       <div>
-                        <label style={{ fontSize: '0.66rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>
-                          PRECIO
+                        <label style={{ fontSize: '0.64rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>
+                          PRECIO / DESDE
                         </label>
                         <input
                           type="number"
@@ -1337,7 +1873,25 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                         />
                       </div>
                       <div>
-                        <label style={{ fontSize: '0.66rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>
+                        <label style={{ fontSize: '0.64rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>
+                          HASTA (OPC.)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="Fijo"
+                          value={srv.priceMax ?? ''}
+                          onChange={(e) => {
+                            const updated = [...services];
+                            const val = e.target.value.trim();
+                            updated[idx] = { ...updated[idx], priceMax: val === '' ? null : Number(val) };
+                            setServices(updated);
+                          }}
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.64rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>
                           DURACIÓN (MIN)
                         </label>
                         <input
@@ -1522,26 +2076,174 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                 </div>
               </div>
 
-              {/* Optional Address */}
-              <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a1a1aa', display: 'block', marginBottom: '0.4rem' }}>
-                  DIRECCIÓN O SECTOR (OPCIONAL)
+              {/* Optional Lunch Break with Saturday/Sunday continuous checkboxes */}
+              <div
+                style={{
+                  padding: '0.9rem',
+                  borderRadius: '14px',
+                  background: lunchBreak.enabled ? 'rgba(245,158,11,0.07)' : 'rgba(255,255,255,0.02)',
+                  border: `1px solid ${lunchBreak.enabled ? 'rgba(245,158,11,0.4)' : 'rgba(255,255,255,0.1)'}`,
+                  marginBottom: '1.25rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.75rem'
+                }}
+              >
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem', fontWeight: 800, color: lunchBreak.enabled ? '#fbbf24' : '#d4d4d8' }}>
+                    <Coffee size={16} /> Descanso / Hora de almuerzo (opcional)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={lunchBreak.enabled}
+                    onChange={(e) => setLunchBreak({ ...lunchBreak, enabled: e.target.checked })}
+                    style={{ width: '16px', height: '16px', accentColor: '#f59e0b', cursor: 'pointer' }}
+                  />
                 </label>
-                <input
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Ej: Av. Principal #45, Local 2"
-                  style={{
-                    width: '100%',
-                    padding: '0.8rem 1rem',
-                    borderRadius: '12px',
-                    background: '#09090b',
-                    border: '1px solid rgba(255,255,255,0.12)',
-                    color: '#ffffff',
-                    fontSize: '0.88rem'
-                  }}
-                />
+
+                {lunchBreak.enabled && (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      <div>
+                        <label style={{ fontSize: '0.68rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>INICIO</label>
+                        <input
+                          type="time"
+                          value={lunchBreak.start}
+                          onChange={(e) => setLunchBreak({ ...lunchBreak, start: e.target.value })}
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.68rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>FIN</label>
+                        <input
+                          type="time"
+                          value={lunchBreak.end}
+                          onChange={(e) => setLunchBreak({ ...lunchBreak, end: e.target.value })}
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      {(['Sábado', 'Domingo'] as const).map((weekendDay) => {
+                        const isContinuous = !lunchBreak.days.includes(weekendDay);
+                        return (
+                          <label
+                            key={weekendDay}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.4rem',
+                              padding: '0.42rem 0.65rem',
+                              borderRadius: '9px',
+                              border: `1px solid ${isContinuous ? '#f59e0b' : 'rgba(255,255,255,0.12)'}`,
+                              background: isContinuous ? 'rgba(245,158,11,0.12)' : '#09090b',
+                              color: isContinuous ? '#ffffff' : '#a1a1aa',
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              flex: '1 1 170px'
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isContinuous}
+                              onChange={(e) => {
+                                const nextDays = e.target.checked
+                                  ? lunchBreak.days.filter((d) => d !== weekendDay)
+                                  : ALL_WEEK_DAYS.filter((d) => d === weekendDay || lunchBreak.days.includes(d));
+                                setLunchBreak({ ...lunchBreak, days: nextDays });
+                              }}
+                              style={{ accentColor: '#f59e0b', cursor: 'pointer' }}
+                            />
+                            <span>{weekendDay}s corrido (sin descanso)</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Optional Address + Google Maps / GPS */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a1a1aa', display: 'block', marginBottom: '0.4rem' }}>
+                    <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: '0.25rem' }} />
+                    DIRECCIÓN O SECTOR (OPCIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="Ej: Av. Principal #45, Local 2"
+                    style={{
+                      width: '100%',
+                      padding: '0.8rem 1rem',
+                      borderRadius: '12px',
+                      background: '#09090b',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      color: '#ffffff',
+                      fontSize: '0.88rem'
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a1a1aa', margin: 0 }}>
+                      UBICACIÓN EN GOOGLE MAPS (PARA "CERCA DE MÍ")
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleDetectGps}
+                      disabled={isLocatingGps}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.3rem',
+                        padding: '0.3rem 0.65rem',
+                        borderRadius: '999px',
+                        border: '1px solid rgba(16,185,129,0.45)',
+                        background: 'rgba(16,185,129,0.12)',
+                        color: '#34d399',
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Navigation size={11} /> {isLocatingGps ? 'Ubicando...' : 'Usar mi GPS actual'}
+                    </button>
+                  </div>
+                  <input
+                    type="url"
+                    value={mapUrl}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMapUrl(val);
+                      const coords = parseCoordsFromMapUrl(val);
+                      if (coords) {
+                        setLatitude(coords.lat);
+                        setLongitude(coords.lng);
+                      }
+                    }}
+                    placeholder="https://maps.google.com/..."
+                    style={{
+                      width: '100%',
+                      padding: '0.75rem 1rem',
+                      borderRadius: '12px',
+                      background: '#09090b',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      color: '#ffffff',
+                      fontSize: '0.84rem'
+                    }}
+                  />
+                  {latitude !== null && longitude !== null && (
+                    <div style={{ fontSize: '0.7rem', color: '#34d399', marginTop: '0.3rem', fontWeight: 700 }}>
+                      ✓ Coordenadas guardadas ({latitude}, {longitude}) — aparecerás en "Negocios cerca de mí".
+                    </div>
+                  )}
+                </div>
               </div>
 
               {saveError && (

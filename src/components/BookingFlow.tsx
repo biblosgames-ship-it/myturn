@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatServicePrice } from '../lib/priceUtils';
+import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 
 interface Service {
   id: string;
@@ -188,23 +189,23 @@ export const BookingFlow: React.FC<{
         setStationsMap(map);
       }
 
-      // 1b. Fetch Schedule & Lunch Break
-      const { data: tData } = await supabase.from('tenants').select('name, address, schedule, lunch_break, require_confirmation, enable_custom_form, custom_form_config').eq('id', tenantId).single();
+      // 1b. Fetch Schedule, Lunch Break & Owner Metadata
+      const { data: tData } = await supabase.from('tenants').select('*').eq('id', tenantId).single();
+      const tenantMeta = (tData || {}) as any;
       if (tData) {
-        const tenant = tData as any;
-        if (tenant.name) setBusinessInfo({ name: tenant.name, address: tenant.address || '' });
-        if (tenant.schedule) setBusinessSchedule(tenant.schedule);
-        if (tenant.lunch_break) setLunchBreak(tenant.lunch_break);
-        if (tenant.require_confirmation) setRequireConfirmation(tenant.require_confirmation);
-        if (tenant.enable_custom_form) setEnableCustomForm(tenant.enable_custom_form);
-        if (tenant.custom_form_config) setCustomFormConfig(tenant.custom_form_config);
+        if (tenantMeta.name) setBusinessInfo({ name: tenantMeta.name, address: tenantMeta.address || '' });
+        if (tenantMeta.schedule) setBusinessSchedule(tenantMeta.schedule);
+        if (tenantMeta.lunch_break) setLunchBreak(tenantMeta.lunch_break);
+        if (tenantMeta.require_confirmation) setRequireConfirmation(tenantMeta.require_confirmation);
+        if (tenantMeta.enable_custom_form) setEnableCustomForm(tenantMeta.enable_custom_form);
+        if (tenantMeta.custom_form_config) setCustomFormConfig(tenantMeta.custom_form_config);
       }
 
       // 2. Fetch Staff (exclude receptionists/secretaries who only manage front desk)
       // Also fetch today's active queue to show real-time "Libre ahora" vs "Atendiendo" badges in Step 2
       const todayStr = getTodayStr();
       const [{ data: stData }, { data: todayActiveApts }] = await Promise.all([
-        supabase.from('staff_members').select('*').eq('tenant_id', tenantId),
+        supabase.from('staff_members').select('*').eq('tenant_id', tenantId).order('created_at', { ascending: true }),
         supabase
           .from('appointments')
           .select('staff_id, status')
@@ -225,32 +226,36 @@ export const BookingFlow: React.FC<{
           if (a.status === 'attending') liveQueueByPro[a.staff_id].attending = true;
         });
 
-        const allServiceStaff = stData
-          .filter((st: any) => st.access_role !== 'receptionist')
-          .map((st: any) => {
-            const isActive = st.is_active !== false;
-            const stats = liveQueueByPro[st.id] || { attending: false, count: 0 };
-            return {
-              id: st.id,
-              name: st.name,
-              role: st.role || 'Profesional',
-              imageUrl: st.image_url,
-              isActive,
-              isAttendingNow: stats.attending,
-              queueCountToday: stats.count,
-              isFreeNow: isActive && stats.count === 0,
-            };
-          })
-          .sort((a: any, b: any) => Number(b.isActive) - Number(a.isActive));
+        const sortedServiceStaff = sortStaffTitularFirst(
+          stData.filter((st: any) => st.access_role !== 'receptionist'),
+          tenantMeta
+        ).map((st: any) => {
+          const isActive = st.is_active !== false;
+          const stats = liveQueueByPro[st.id] || { attending: false, count: 0 };
+          return {
+            id: st.id,
+            name: st.name,
+            role: st.role || 'Profesional',
+            imageUrl: st.image_url,
+            isActive,
+            isTitular: st.isTitular,
+            isAttendingNow: stats.attending,
+            queueCountToday: stats.count,
+            isFreeNow: isActive && stats.count === 0,
+          };
+        });
 
-        const activeOnly = allServiceStaff.filter((s: any) => s.isActive);
+        const activeOnly = sortedServiceStaff.filter((s: any) => s.isActive);
+        const inactiveOnly = sortedServiceStaff.filter((s: any) => !s.isActive);
         const freeNowCount = activeOnly.filter((s: any) => s.isFreeNow).length;
 
-        if (allServiceStaff.length === 1 && activeOnly.length === 1) {
-          setDbStaff(allServiceStaff);
-          setSelectedPro(allServiceStaff[0]);
+        if (sortedServiceStaff.length === 1 && activeOnly.length === 1) {
+          setDbStaff(sortedServiceStaff);
+          setSelectedPro(sortedServiceStaff[0]);
         } else if (activeOnly.length > 1) {
+          // Put Titular & active professionals FIRST, then "Alguien disponible", then any inactive pros
           setDbStaff([
+            ...activeOnly,
             {
               id: 'any',
               name: 'Alguien disponible',
@@ -258,14 +263,15 @@ export const BookingFlow: React.FC<{
                 ? `${freeNowCount} libre${freeNowCount > 1 ? 's' : ''} ahora • El primero disponible`
                 : 'El primero que se desocupe',
               isActive: true,
+              isTitular: false,
               isFreeNow: freeNowCount > 0,
               queueCountToday: 0,
               isAttendingNow: false,
             },
-            ...allServiceStaff
+            ...inactiveOnly
           ]);
         } else {
-          setDbStaff(allServiceStaff);
+          setDbStaff(sortedServiceStaff);
         }
       }
       setIsCatalogLoading(false);
@@ -662,7 +668,26 @@ export const BookingFlow: React.FC<{
                       ) : (p.id === 'any' ? '?' : (p.name || 'P').charAt(0).toUpperCase())}
                     </div>
                     <div style={{ minWidth: 0 }}>
-                      <p style={{ fontWeight: 800, margin: 0 }}>{p.name || 'Profesional'}</p>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <p style={{ fontWeight: 800, margin: 0 }}>{p.name || 'Profesional'}</p>
+                        {p.isTitular && dbStaff.filter((x: any) => x.id !== 'any').length > 1 && (
+                          <span
+                            style={{
+                              fontSize: '0.62rem',
+                              fontWeight: 900,
+                              padding: '0.1rem 0.45rem',
+                              borderRadius: '999px',
+                              background: 'rgba(245,158,11,0.16)',
+                              border: '1px solid rgba(245,158,11,0.4)',
+                              color: 'var(--primary)',
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.03em',
+                            }}
+                          >
+                            ★ Titular
+                          </span>
+                        )}
+                      </div>
                       <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0, marginTop: '0.2rem' }}>{p.role}</p>
                     </div>
                   </div>

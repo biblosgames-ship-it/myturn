@@ -554,7 +554,12 @@ function App() {
             initialBusinessName={setupPrefill.businessName}
             initialNicheId={setupPrefill.nicheId}
             onComplete={(tid) => {
-              if (tid) setTenant({ id: tid, name: '' });
+              if (tid) {
+                setTenant({ id: tid, name: '' });
+                if (isGlobalAdminEmail(user?.email)) {
+                  localStorage.setItem('myturn_superadmin_selected_tenant', tid);
+                }
+              }
               handleSetView('barber');
             }}
             onBackToLanding={() => handleSetView('business_landing')}
@@ -601,7 +606,13 @@ function App() {
             />
           );
         }
-        return <BarberDashboard onSwitchToAdmin={() => handleSetView('superadmin')} />;
+        return (
+          <BarberDashboard
+            key={tenant?.id || 'default-barber'}
+            initialTenantId={tenant?.id || null}
+            onSwitchToAdmin={() => handleSetView('superadmin')}
+          />
+        );
       case 'client': 
         return (
           <ClientView
