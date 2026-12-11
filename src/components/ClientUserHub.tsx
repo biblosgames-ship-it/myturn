@@ -1,5 +1,6 @@
 import { LayoutGrid, Clock, Star, ArrowRight, Search, QrCode, X, CheckCircle2, Loader2, Phone, Camera, Share2, Facebook, MapPin, Navigation, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { ClientAuth } from './ClientAuth';
 import { Html5QrcodeScanner } from 'html5-qrcode';
@@ -225,6 +226,15 @@ export const ClientUserHub: React.FC<ClientUserHubProps> = ({ onSelectBusiness, 
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
   const [showShareModal, setShowShareModal] = useState(false);
   const [scheduleModalBusiness, setScheduleModalBusiness] = useState<SavedBusiness | null>(null);
+
+  useEffect(() => {
+    if (!showShareModal && !scheduleModalBusiness && !isScanning) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [showShareModal, scheduleModalBusiness, isScanning]);
   const [testimonials, setTestimonials] = useState<PlatformTestimonial[]>(DEFAULT_PLATFORM_TESTIMONIALS);
   const [showTestimonialsSection, setShowTestimonialsSection] = useState<boolean>(false);
 
@@ -349,7 +359,26 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
           haystack.includes('entrenador') ||
           haystack.includes('training')
         );
-      case 'profesional':
+      case 'audiovisual':
+        return (
+          biz.category === 'Audiovisual' ||
+          haystack.includes('audiovisual') ||
+          haystack.includes('foto') ||
+          haystack.includes('photo') ||
+          haystack.includes('video') ||
+          haystack.includes('camara') ||
+          haystack.includes('produccion') ||
+          haystack.includes('cine') ||
+          haystack.includes('podcast')
+        );
+      case 'profesional': {
+        const isAudiovisual =
+          biz.category === 'Audiovisual' ||
+          haystack.includes('audiovisual') ||
+          haystack.includes('foto') ||
+          haystack.includes('photo') ||
+          haystack.includes('video');
+        if (isAudiovisual) return false;
         return (
           biz.category === 'Servicios Profesionales' ||
           haystack.includes('profesional') ||
@@ -357,6 +386,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
           haystack.includes('consultor') ||
           haystack.includes('estudio')
         );
+      }
       default:
         return true;
     }
@@ -735,6 +765,8 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
         onClick={() => onSelectBusiness(biz.id)}
         style={{
           position: 'relative',
+          width: '100%',
+          minWidth: 0,
           height: options?.height || '220px',
           borderRadius: '20px',
           overflow: 'hidden',
@@ -905,10 +937,12 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
             padding: '0.75rem 0.85rem',
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.45rem'
+            gap: '0.45rem',
+            minWidth: 0,
+            width: '100%'
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, width: '100%' }}>
             <div
               style={{
                 width: '38px',
@@ -924,7 +958,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
               <img src={biz.logo} alt={biz.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             </div>
 
-            <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
+            <div style={{ minWidth: 0, flex: 1, textAlign: 'left', overflow: 'hidden' }}>
               <h4
                 style={{
                   fontSize: '0.96rem',
@@ -948,18 +982,18 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.25rem',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis'
+                  minWidth: 0,
+                  width: '100%',
+                  overflow: 'hidden'
                 }}
               >
                 <MapPin size={10} color="#fbbf24" style={{ flexShrink: 0 }} />
                 {typeof biz.distanceKm === 'number' && (
-                  <span style={{ color: '#34d399', fontWeight: 800, flexShrink: 0 }}>
+                  <span style={{ color: '#34d399', fontWeight: 800, flexShrink: 0, whiteSpace: 'nowrap' }}>
                     A {formatDistance(biz.distanceKm)} •
                   </span>
                 )}
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <span style={{ minWidth: 0, flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' }}>
                   {biz.address || biz.industry || biz.professional}
                 </span>
               </p>
@@ -1761,10 +1795,10 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
         </div>
       </section>
 
-      {/* QR Scanning Modal */}
-      {isScanning && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.95)', zIndex: 1000, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2rem', backdropFilter: 'blur(10px)' }}>
-          <button onClick={() => setIsScanning(false)} style={{ position: 'absolute', top: '2rem', right: '2rem', background: 'none', border: 'none', color: 'white' }}><X size={32} /></button>
+      {/* QR Scanning Modal (Portal to body so it always centers in viewport) */}
+      {isScanning && typeof document !== 'undefined' && createPortal(
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.95)', zIndex: 9999, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2rem', backdropFilter: 'blur(10px)' }}>
+          <button onClick={() => setIsScanning(false)} style={{ position: 'absolute', top: '2rem', right: '2rem', background: 'none', border: 'none', color: 'white', cursor: 'pointer' }}><X size={32} /></button>
           <div style={{ position: 'relative', width: '300px', height: '300px' }}>
             <div id="reader" style={{ width: '100%', height: '100%', border: '4px solid rgba(245,158,11,0.3)', borderRadius: '32px', overflow: 'hidden', background: '#000' }}></div>
             <div style={{ position: 'absolute', top: 20, left: 20, width: 50, height: 50, borderLeft: '6px solid var(--primary)', borderTop: '6px solid var(--primary)', borderRadius: '12px 0 0 0' }} />
@@ -1773,34 +1807,38 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
             <div style={{ position: 'absolute', bottom: 20, right: 20, width: 50, height: 50, borderRight: '6px solid var(--primary)', borderBottom: '6px solid var(--primary)', borderRadius: '0 0 12px 0' }} />
           </div>
           <p style={{ color: 'white', fontWeight: 800, letterSpacing: '1px' }}>ESCANEA EL CÓDIGO QR</p>
-        </div>
+        </div>,
+        document.body
       )}
-      {/* Share Options Modal */}
-      {showShareModal && (
+      {/* Share Options Modal (Portal to body so it always centers in visible viewport without scrolling) */}
+      {showShareModal && typeof document !== 'undefined' && createPortal(
         <div 
           style={{ 
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 1100, 
-            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backdropFilter: 'blur(5px)' 
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.84)', zIndex: 9999, 
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backdropFilter: 'blur(6px)',
+            overflowY: 'auto'
           }}
           onClick={() => setShowShareModal(false)}
         >
           <div 
             style={{ 
-              background: '#0a0a0a', borderRadius: '24px', width: '100%', maxWidth: '320px', 
-              padding: '2rem', border: '1px solid #1a1a1a', display: 'flex', flexDirection: 'column', gap: '1.5rem',
-              animation: 'slideUp 0.3s ease-out'
+              background: '#0a0a0a', borderRadius: '24px', width: '100%', maxWidth: '340px', 
+              padding: '1.75rem', border: '1px solid rgba(255,255,255,0.12)', display: 'flex', flexDirection: 'column', gap: '1.25rem',
+              animation: 'slideUp 0.25s ease-out',
+              margin: 'auto',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.75)'
             }}
             onClick={e => e.stopPropagation()}
           >
             <div style={{ textAlign: 'center' }}>
-              <h3 style={{ fontSize: '1.2rem', fontWeight: 900, marginBottom: '0.5rem', color: '#fff' }}>Recomendar Mi Turno</h3>
-              <p style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.6)' }}>Selecciona donde quieres recomendar Mi Turno</p>
+              <h3 style={{ fontSize: '1.2rem', fontWeight: 900, marginBottom: '0.4rem', color: '#fff' }}>Recomendar Mi Turno</h3>
+              <p style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.6)', margin: 0 }}>Selecciona dónde quieres recomendar Mi Turno</p>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.85rem' }}>
               <button 
                 onClick={() => handlePlatformShare('whatsapp')}
-                style={{ background: 'rgba(37, 211, 102, 0.1)', border: '1.5px solid rgba(255,255,255,0.5)', padding: '1rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: '#fff' }}
+                style={{ background: 'rgba(37, 211, 102, 0.1)', border: '1.5px solid rgba(255,255,255,0.45)', padding: '0.95rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', color: '#fff' }}
               >
                 <div style={{ color: '#25D366' }}>
                   <Phone size={24} />
@@ -1810,7 +1848,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
 
               <button 
                 onClick={() => handlePlatformShare('instagram')}
-                style={{ background: 'rgba(225, 48, 108, 0.1)', border: '1.5px solid rgba(255,255,255,0.5)', padding: '1rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: '#fff' }}
+                style={{ background: 'rgba(225, 48, 108, 0.1)', border: '1.5px solid rgba(255,255,255,0.45)', padding: '0.95rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', color: '#fff' }}
               >
                 <div style={{ color: '#E1306C' }}>
                   <Camera size={24} />
@@ -1820,7 +1858,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
 
               <button 
                 onClick={() => handlePlatformShare('messenger')}
-                style={{ background: 'rgba(59, 89, 152, 0.1)', border: '1.5px solid rgba(255,255,255,0.5)', padding: '1rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: '#fff' }}
+                style={{ background: 'rgba(59, 89, 152, 0.1)', border: '1.5px solid rgba(255,255,255,0.45)', padding: '0.95rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', color: '#fff' }}
               >
                 <div>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -1833,7 +1871,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
 
               <button 
                 onClick={() => handlePlatformShare('gmail')}
-                style={{ background: 'rgba(234, 67, 53, 0.1)', border: '1.5px solid rgba(255,255,255,0.5)', padding: '1rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: '#fff' }}
+                style={{ background: 'rgba(234, 67, 53, 0.1)', border: '1.5px solid rgba(255,255,255,0.45)', padding: '0.95rem', borderRadius: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', color: '#fff' }}
               >
                 <div>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -1846,23 +1884,24 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
 
             <button 
               onClick={() => handlePlatformShare('copy')}
-              style={{ width: '100%', background: '#333', border: 'none', padding: '0.75rem', borderRadius: '12px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', color: '#fff' }}
+              style={{ width: '100%', background: '#27272a', border: '1px solid rgba(255,255,255,0.1)', padding: '0.75rem', borderRadius: '12px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', color: '#fff' }}
             >
               Copiar Mensaje Completo
             </button>
             
             <button 
               onClick={() => setShowShareModal(false)}
-              style={{ width: '100%', background: 'none', border: 'none', color: 'rgba(255,255,255,0.7)', fontWeight: 600, fontSize: '0.8rem', cursor: 'pointer' }}
+              style={{ width: '100%', background: 'none', border: 'none', color: 'rgba(255,255,255,0.7)', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer' }}
             >
               Cancelar
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Business Working Hours Modal */}
-      {scheduleModalBusiness && (() => {
+      {/* Business Working Hours Modal (Portal to body) */}
+      {scheduleModalBusiness && typeof document !== 'undefined' && createPortal((() => {
         const info = getBusinessHoursInfo(
           scheduleModalBusiness.schedule,
           scheduleModalBusiness.isOpen,
@@ -1876,11 +1915,12 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
               inset: 0,
               background: 'rgba(0,0,0,0.82)',
               backdropFilter: 'blur(8px)',
-              zIndex: 2100,
+              zIndex: 9999,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '1.25rem'
+              padding: '1.25rem',
+              overflowY: 'auto'
             }}
           >
             <div
@@ -1895,7 +1935,8 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
                 border: '1px solid rgba(255,255,255,0.12)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '1rem'
+                gap: '1rem',
+                margin: 'auto'
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
@@ -1989,7 +2030,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
             </div>
           </div>
         );
-      })()}
+      })(), document.body)}
     </div>
   );
 };

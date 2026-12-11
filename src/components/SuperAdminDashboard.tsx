@@ -12,6 +12,7 @@ import {
 import { compressImage, formatBytes } from '../lib/imageCompression';
 import { BusinessQrPosterModal } from './BusinessQrPosterModal';
 import { DEFAULT_PLATFORM_TESTIMONIALS, type PlatformTestimonial } from '../lib/defaultTestimonials';
+import { BUSINESS_NICHE_PRESETS, getPresetById, resolveNichePresetFromTenant } from '../lib/businessPresets';
 
 interface SupportTicket {
   id: string;
@@ -40,7 +41,8 @@ interface Tenant {
   id: string;
   name: string;
   owner: string;
-  industry: 'Barbería' | 'Salón' | 'Salud' | 'Taller' | 'Otro';
+  industry: string;
+  category?: string;
   status: 'active' | 'pending' | 'suspended';
   plan: 'Free' | 'Professional' | 'Multi-Professional' | 'Multi-Negocios';
   appointmentsToday: number;
@@ -235,7 +237,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
   const [newProposalTenant, setNewProposalTenant] = useState<{
     name: string;
     slug: string;
-    industry: 'Barbería' | 'Salón' | 'Salud' | 'Taller' | 'Otro';
+    industry: string;
     plan_id: 'Free' | 'Professional' | 'Multi-Professional' | 'Multi-Negocios';
     professionalName: string;
     ownerEmail: string;
@@ -246,14 +248,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
   }>({
     name: '',
     slug: '',
-    industry: 'Barbería',
+    industry: BUSINESS_NICHE_PRESETS[0].id,
     plan_id: 'Professional',
     professionalName: '',
     ownerEmail: '',
     ownerPhone: '',
     logoUrl: 'https://images.unsplash.com/photo-1512690196162-7c97262c5a95?w=200&h=200&fit=crop',
     slogan: 'Tu mejor experiencia en cada turno',
-    services: INDUSTRY_SERVICE_PRESETS['Barbería'].map((s, idx) => ({ ...s, id: `svc_${idx + 1}` }))
+    services: BUSINESS_NICHE_PRESETS[0].services.map((s, idx) => ({
+      id: `svc_${idx + 1}`,
+      name: s.name,
+      price: s.price,
+      duration_minutes: s.duration
+    }))
   });
 
   const handleAddProposalService = () => {
@@ -285,12 +292,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
     }));
   };
 
-  const handleSelectIndustryAndPresets = (industry: 'Barbería' | 'Salón' | 'Salud' | 'Taller' | 'Otro') => {
-    const presets = INDUSTRY_SERVICE_PRESETS[industry] || INDUSTRY_SERVICE_PRESETS['Barbería'];
+  const handleSelectIndustryAndPresets = (nicheId: string) => {
+    const preset = getPresetById(nicheId);
     setNewProposalTenant(prev => ({
       ...prev,
-      industry,
-      services: presets.map((s, idx) => ({ ...s, id: `svc_${Date.now()}_${idx}` }))
+      industry: preset.id,
+      services: preset.services.map((s, idx) => ({
+        id: `svc_${Date.now()}_${idx}`,
+        name: s.name,
+        price: s.price,
+        duration_minutes: s.duration
+      }))
     }));
   };
 
@@ -363,11 +375,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
       const token = `claim_${Math.random().toString(36).substring(2, 10)}${Date.now().toString(36)}`;
       const cleanEmail = newProposalTenant.ownerEmail?.toLowerCase().trim() || null;
 
+      const selectedPreset = getPresetById(newProposalTenant.industry);
+
       // Base tenant payload without relying on unmigrated columns
       const basePayload: any = {
         name: newProposalTenant.name,
         slug: uniqueSlug,
-        industry: newProposalTenant.industry,
+        industry: selectedPreset.label,
+        category: selectedPreset.category,
         plan_id: newProposalTenant.plan_id,
         logo_url: newProposalTenant.logoUrl,
         logo: newProposalTenant.logoUrl,
@@ -462,14 +477,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
         setNewProposalTenant({
           name: '',
           slug: '',
-          industry: 'Barbería',
+          industry: BUSINESS_NICHE_PRESETS[0].id,
           plan_id: 'Professional',
           professionalName: '',
           ownerEmail: '',
           ownerPhone: '',
           logoUrl: 'https://images.unsplash.com/photo-1512690196162-7c97262c5a95?w=200&h=200&fit=crop',
           slogan: 'Tu mejor experiencia en cada turno',
-          services: INDUSTRY_SERVICE_PRESETS['Barbería'].map((s, idx) => ({ ...s, id: `svc_${idx + 1}` }))
+          services: BUSINESS_NICHE_PRESETS[0].services.map((s, idx) => ({
+            id: `svc_${idx + 1}`,
+            name: s.name,
+            price: s.price,
+            duration_minutes: s.duration
+          }))
         });
         setUploadCompressionStats(null);
 
@@ -860,24 +880,28 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
       }
 
       if (tData) {
-        setTenants(tData.map(t => ({
-          id: t.id || Math.random().toString(),
-          name: t.name || 'Sin Nombre',
-          owner: t.owner || t.owner_email || 'SaaS Business',
-          industry: (t.industry as any) || 'Otro',
-          status: (t.status === 'suspended' || t.plan_id === 'Suspended') ? 'suspended' : 'active',
-          plan: (t.plan_id as any) || 'Free',
-          appointmentsToday: 0,
-          revenue: 0,
-          logo: t.logo || t.logo_url || 'https://images.unsplash.com/photo-1512690196162-7c97262c5a95?w=100&h=100&fit=crop',
-          expiryDate: (t.expiry_date || new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()).split('T')[0],
-          isFeatured: Boolean(t.is_featured),
-          featuredBadge: t.featured_badge || 'DESTACADO',
-          claimToken: claimTokenMap.get(t.id) || t.claim_token,
-          ownerPhone: t.owner_phone,
-          slug: t.slug,
-          professionalName: t.professional_name
-        })));
+        setTenants(tData.map(t => {
+          const resolvedPreset = resolveNichePresetFromTenant(t.category, t.industry);
+          return {
+            id: t.id || Math.random().toString(),
+            name: t.name || 'Sin Nombre',
+            owner: t.owner || t.owner_email || 'SaaS Business',
+            industry: resolvedPreset.label,
+            category: resolvedPreset.category,
+            status: (t.status === 'suspended' || t.plan_id === 'Suspended') ? 'suspended' : 'active',
+            plan: (t.plan_id as any) || 'Free',
+            appointmentsToday: 0,
+            revenue: 0,
+            logo: t.logo || t.logo_url || 'https://images.unsplash.com/photo-1512690196162-7c97262c5a95?w=100&h=100&fit=crop',
+            expiryDate: (t.expiry_date || new Date(new Date().getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()).split('T')[0],
+            isFeatured: Boolean(t.is_featured),
+            featuredBadge: t.featured_badge || 'DESTACADO',
+            claimToken: claimTokenMap.get(t.id) || t.claim_token,
+            ownerPhone: t.owner_phone,
+            slug: t.slug,
+            professionalName: t.professional_name
+          };
+        }));
       }
     } catch (err) {
       console.error('Fetch error:', err);
@@ -1074,10 +1098,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
 
   const handleUpdateTenant = async (updatedTenant: Tenant) => {
     try {
+      const resolvedPreset = resolveNichePresetFromTenant(updatedTenant.category, updatedTenant.industry);
       const basePayload: any = {
         name: updatedTenant.name,
         professional_name: updatedTenant.owner,
-        industry: updatedTenant.industry,
+        industry: resolvedPreset.label,
+        category: resolvedPreset.category,
         logo_url: updatedTenant.logo,
         logo: updatedTenant.logo
       };
@@ -2925,17 +2951,20 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                 </div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)' }}>SECTOR INDUSTRIAL</label>
+                <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)' }}>CATEGORÍA DEL NEGOCIO</label>
                 <select 
-                  value={editingTenant.industry}
-                  onChange={(e) => setEditingTenant({...editingTenant, industry: e.target.value as any})}
+                  value={resolveNichePresetFromTenant(editingTenant.category, editingTenant.industry).id}
+                  onChange={(e) => {
+                    const preset = getPresetById(e.target.value);
+                    setEditingTenant({ ...editingTenant, industry: preset.label, category: preset.category });
+                  }}
                   style={{ padding: '0.75rem', background: 'var(--background)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', color: 'var(--text)' }}
                 >
-                  <option value="Barbería">Barbería</option>
-                  <option value="Salón">Salón de Belleza</option>
-                  <option value="Salud">Consultorio Médico</option>
-                  <option value="Taller">Taller Mecánico</option>
-                  <option value="Otro">Otro Negocio</option>
+                  {BUSINESS_NICHE_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1.25rem', background: 'rgba(255,255,255,0.02)', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border)' }}>
@@ -3851,17 +3880,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
 
               <div className="saas-modal-grid-2">
                 <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>RUBRO / INDUSTRIA</label>
+                  <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>CATEGORÍA DEL NEGOCIO</label>
                   <select
-                    value={newProposalTenant.industry}
-                    onChange={(e) => handleSelectIndustryAndPresets(e.target.value as any)}
+                    value={getPresetById(newProposalTenant.industry).id}
+                    onChange={(e) => handleSelectIndustryAndPresets(e.target.value)}
                     style={{ width: '100%', padding: '0.75rem', background: 'var(--background)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', color: 'var(--text)' }}
                   >
-                    <option value="Barbería">Barbería</option>
-                    <option value="Salón">Salón de Belleza / Spa</option>
-                    <option value="Salud">Salud / Bienestar</option>
-                    <option value="Taller">Taller / Mecánica</option>
-                    <option value="Otro">Otro / Servicios</option>
+                    {BUSINESS_NICHE_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -4078,27 +4107,27 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ onSwit
                   </button>
                 </div>
 
-                {/* Preajustes rápidos según tipo de negocio */}
+                {/* Preajustes rápidos según categoría oficial */}
                 <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', background: 'var(--background)', padding: '0.5rem', borderRadius: 'var(--radius-sm)' }}>
                   <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>Cargar preset:</span>
-                  {(['Barbería', 'Salón', 'Salud', 'Taller', 'Otro'] as const).map(ind => (
+                  {BUSINESS_NICHE_PRESETS.map(preset => (
                     <button
-                      key={ind}
+                      key={preset.id}
                       type="button"
-                      onClick={() => handleSelectIndustryAndPresets(ind)}
+                      onClick={() => handleSelectIndustryAndPresets(preset.id)}
                       style={{
                         fontSize: '0.68rem',
                         padding: '0.2rem 0.5rem',
                         borderRadius: '999px',
                         border: '1px solid',
-                        borderColor: newProposalTenant.industry === ind ? 'var(--primary)' : 'var(--border)',
-                        background: newProposalTenant.industry === ind ? 'rgba(245, 158, 11, 0.15)' : 'transparent',
-                        color: newProposalTenant.industry === ind ? 'var(--primary)' : 'var(--text-muted)',
+                        borderColor: getPresetById(newProposalTenant.industry).id === preset.id ? 'var(--primary)' : 'var(--border)',
+                        background: getPresetById(newProposalTenant.industry).id === preset.id ? 'rgba(245, 158, 11, 0.15)' : 'transparent',
+                        color: getPresetById(newProposalTenant.industry).id === preset.id ? 'var(--primary)' : 'var(--text-muted)',
                         cursor: 'pointer',
-                        fontWeight: newProposalTenant.industry === ind ? 700 : 500
+                        fontWeight: getPresetById(newProposalTenant.industry).id === preset.id ? 700 : 500
                       }}
                     >
-                      {ind}
+                      {preset.shortLabel}
                     </button>
                   ))}
                 </div>

@@ -5,6 +5,7 @@ import {
   Stethoscope,
   Car,
   Dumbbell,
+  Camera,
   Briefcase
 } from 'lucide-react';
 import type { NicheIconName } from '../../lib/businessPresets';
@@ -31,6 +32,8 @@ export const NicheIcon: React.FC<NicheIconProps> = ({
       return <Car size={size} color={color} />;
     case 'Dumbbell':
       return <Dumbbell size={size} color={color} />;
+    case 'Camera':
+      return <Camera size={size} color={color} />;
     case 'Briefcase':
       return <Briefcase size={size} color={color} />;
     default:

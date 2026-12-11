@@ -53,7 +53,7 @@ html, body {
 /* Animations */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes pulse {
@@ -77,7 +77,7 @@ html, body {
 
 @keyframes fadeInUp {
   from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes logoRise {
@@ -93,11 +93,11 @@ html, body {
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.5s ease-out forwards;
+  animation: fadeIn 0.45s ease-out;
 }
 
 .animate-fade-in-up {
-  animation: fadeInUp 0.3s ease-out forwards;
+  animation: fadeInUp 0.3s ease-out;
 }
 
 @keyframes adGlow {
@@ -1221,6 +1221,9 @@ input[type="time"]:focus {
 
 .hub-carousel-item {
   flex: 0 0 296px;
+  width: 296px;
+  min-width: 296px;
+  max-width: 296px;
   scroll-snap-align: start;
 }
 
@@ -1266,6 +1269,10 @@ input[type="time"]:focus {
   gap: 1.05rem;
 }
 
+.hub-grid > * {
+  min-width: 0;
+}
+
 .hub-testimonials-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1309,6 +1316,9 @@ input[type="time"]:focus {
   }
   .hub-carousel-item {
     flex: 0 0 264px;
+    width: 264px;
+    min-width: 264px;
+    max-width: 264px;
   }
 }
 
@@ -1325,6 +1335,8 @@ input[type="time"]:focus {
   }
   .hub-carousel-item {
     flex: 0 0 78vw;
+    width: 78vw;
+    min-width: 0;
     max-width: 288px;
   }
   .hub-carousel-btn {

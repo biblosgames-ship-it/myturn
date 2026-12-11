@@ -11,23 +11,12 @@ import {
 import { supabase } from '../lib/supabase';
 import { isGlobalAdminEmail } from '../lib/adminConfig';
 import { compressImage, formatBytes } from '../lib/imageCompression';
-import { BUSINESS_NICHE_PRESETS, getPresetById } from '../lib/businessPresets';
+import { BUSINESS_NICHE_PRESETS, getPresetById, resolveNichePresetFromTenant } from '../lib/businessPresets';
 import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 
 const resolveNicheIdFromTenant = (category?: string | null, industry?: string | null): string => {
-  const raw = `${industry || ''} ${category || ''}`
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-
-  if (raw.includes('salon') || raw.includes('una') || raw.includes('nail') || raw.includes('estetic')) return 'salon';
-  if (raw.includes('barber')) return 'barberia';
-  if (raw.includes('clinic') || raw.includes('salud') || raw.includes('bienestar') || raw.includes('dental')) return 'clinica';
-  if (raw.includes('vehic') || raw.includes('auto') || raw.includes('taller') || raw.includes('lavado')) return 'vehiculos';
-  if (raw.includes('fitness') || raw.includes('gimnasio') || raw.includes('entrenador')) return 'fitness';
-  if (raw.includes('profesional') || raw.includes('asesor') || raw.includes('consultor')) return 'profesional';
-  return 'barberia';
+  return resolveNichePresetFromTenant(category, industry).id;
 };
 
 export interface CustomPromotion {

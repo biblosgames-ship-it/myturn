@@ -4,6 +4,7 @@ export type NicheIconName =
   | 'Stethoscope'
   | 'Car'
   | 'Dumbbell'
+  | 'Camera'
   | 'Briefcase';
 
 export interface StarterService {
@@ -117,8 +118,25 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     ]
   },
   {
+    id: 'audiovisual',
+    label: 'Audiovisual',
+    shortLabel: 'Audiovisual',
+    category: 'Audiovisual',
+    icon: 'Camera',
+    emoji: '📸',
+    defaultBusinessName: 'Studio Visual & Photo',
+    defaultProfessionalTitle: 'Fotógrafo / Productor Audiovisual',
+    defaultSlogan: 'Reserva tu sesión fotográfica o producción sin esperar.',
+    painPoint: 'Agenda sesiones de foto, video y estudio sin perder clientes por mensajes.',
+    services: [
+      { name: 'Sesión Fotográfica Individual', price: 2500, duration: 60, icon: 'Camera', enabled: true },
+      { name: 'Video Reel / Contenido Redes', price: 3500, duration: 60, icon: 'MonitorPlay', enabled: true },
+      { name: 'Sesión de Estudio Express', price: 1500, duration: 30, icon: 'Sparkles', enabled: true }
+    ]
+  },
+  {
     id: 'profesional',
-    label: 'Servicios y Asesorías',
+    label: 'Servicios Profesionales',
     shortLabel: 'Servicios Pro',
     category: 'Servicios Profesionales',
     icon: 'Briefcase',
@@ -134,6 +152,46 @@ export const BUSINESS_NICHE_PRESETS: BusinessNichePreset[] = [
     ]
   }
 ];
+
+export const resolveNichePresetFromTenant = (
+  category?: string | null,
+  industry?: string | null
+): BusinessNichePreset => {
+  const exact = BUSINESS_NICHE_PRESETS.find(
+    (p) => p.id === industry || p.label === industry || p.id === category || p.label === category
+  );
+  if (exact) return exact;
+
+  const raw = `${industry || ''} ${category || ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (raw.includes('audiovisual') || raw.includes('foto') || raw.includes('photo') || raw.includes('video') || raw.includes('camara') || raw.includes('cine') || raw.includes('podcast')) {
+    return getPresetById('audiovisual');
+  }
+  if (raw.includes('salon') || raw.includes('una') || raw.includes('nail') || raw.includes('estetic') || raw.includes('peluquer') || raw.includes('spa')) {
+    return getPresetById('salon');
+  }
+  if (raw.includes('barber')) {
+    return getPresetById('barberia');
+  }
+  if (raw.includes('clinic') || raw.includes('salud') || raw.includes('bienestar') || raw.includes('dental') || raw.includes('medic') || raw.includes('consultor')) {
+    if (raw.includes('salud') || raw.includes('clinic') || raw.includes('dental') || raw.includes('medic') || raw.includes('bienestar')) {
+      return getPresetById('clinica');
+    }
+  }
+  if (raw.includes('vehic') || raw.includes('auto') || raw.includes('taller') || raw.includes('lavado') || raw.includes('mecan')) {
+    return getPresetById('vehiculos');
+  }
+  if (raw.includes('fitness') || raw.includes('gimnasio') || raw.includes('entrenador')) {
+    return getPresetById('fitness');
+  }
+  if (raw.includes('profesional') || raw.includes('asesor') || raw.includes('consultor') || raw.includes('servicio') || raw.includes('otro')) {
+    return getPresetById('profesional');
+  }
+  return getPresetById('barberia');
+};
 
 export const slugifyBusinessName = (text: string): string => {
   return text
