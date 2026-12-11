@@ -32,6 +32,7 @@ export interface StaffMember {
   email?: string;
   userId?: string;
   accessRole?: 'professional' | 'receptionist';
+  isActive?: boolean;
 }
 
 interface FinanceProps {

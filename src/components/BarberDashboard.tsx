@@ -14,6 +14,8 @@ import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { AnalyticChart } from './ui/AnalyticChart';
 import { PricingPlans } from './PricingPlans';
+import { BankAccountsSharePanel } from './BankAccountsSharePanel';
+import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 import { MessageCircle, Play, Check, X, TrendingUp, LayoutDashboard, Settings, Share2, Copy, QrCode, Plus, Calendar, Package, Wallet, Users, Clock, Scissors, ChevronRight, Search, CheckCircle2, Pause, AlertCircle, LogOut, Printer, HelpCircle, MoreVertical, CreditCard, Shield, ShieldAlert, Lock, User, BarChart2, FileText, Download, Edit, Trash2, LifeBuoy, Send, Building, Layers, Bell, BellOff, Rocket, Star, Crown, Zap, Sparkles, ShoppingBag, Phone } from 'lucide-react';
 
@@ -30,6 +32,8 @@ interface Appointment {
   sessionId?: string;
   adminNotes?: string;
   customFormResponses?: Record<string, any>;
+  startedAt?: string | null;
+  durationMinutes?: number;
 }
 
 interface Subscription {
@@ -505,7 +509,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     const fetchAppointments = async () => {
       const { data, error } = await supabase
         .from('appointments')
-        .select('*, services(name)')
+        .select('*, services(name, duration_minutes)')
         .eq('tenant_id', tenantId)
         .order('date_time', { ascending: true });
         
@@ -528,7 +532,9 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             staffId: d.staff_id || undefined,
             sessionId: d.session_id || undefined,
             adminNotes: d.admin_notes || '',
-            customFormResponses: d.custom_form_responses || {}
+            customFormResponses: d.custom_form_responses || {},
+            startedAt: d.started_at || null,
+            durationMinutes: d.services?.duration_minutes || 30
           };
         }));
       } else {
@@ -749,6 +755,19 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     }
   }, [currentStaffMember?.id, currentStaffMember?.name, currentStaffMember?.role]);
 
+  const handleToggleStaffActive = async (staffId: string, nextActive: boolean) => {
+    setStaff((prev) => prev.map((s) => (s.id === staffId ? { ...s, isActive: nextActive } : s)));
+    const { error } = await supabase
+      .from('staff_members')
+      .update({ is_active: nextActive })
+      .eq('id', staffId);
+    if (error) {
+      console.error('Error actualizando disponibilidad del profesional:', error);
+      setStaff((prev) => prev.map((s) => (s.id === staffId ? { ...s, isActive: !nextActive } : s)));
+      alert('No se pudo actualizar la disponibilidad.');
+    }
+  };
+
   const handleSaveOwnStaffProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentStaffMember || !staffProfileForm.name.trim()) return;
@@ -829,7 +848,8 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             imageUrl: s.image_url,
             email: s.email || undefined,
             userId: s.user_id || undefined,
-            accessRole: s.access_role === 'receptionist' ? 'receptionist' : 'professional'
+            accessRole: s.access_role === 'receptionist' ? 'receptionist' : 'professional',
+            isActive: s.is_active !== false
           }));
           setStaff(mappedStaff);
           
@@ -887,6 +907,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
           setLastAutoCloseDate(tenant.last_auto_close_date || null);
           setBusinessName(tenant.name);
           setLogoUrl(tenant.logo || tenant.logo_url || '');
+          setBankAccounts(resolveBankAccounts(tenantId, (tenant as any).bank_accounts));
           if (tenant.color) {
             document.documentElement.style.setProperty('--primary', tenant.color);
           }
@@ -933,6 +954,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             if (updated.last_auto_close_date !== undefined) setLastAutoCloseDate(updated.last_auto_close_date);
             if (updated.name) setBusinessName(updated.name);
             if (updated.logo !== undefined || updated.logo_url !== undefined) setLogoUrl(updated.logo || updated.logo_url || '');
+            if (updated.bank_accounts !== undefined) setBankAccounts(resolveBankAccounts(tenantId, updated.bank_accounts));
             if (updated.color) document.documentElement.style.setProperty('--primary', updated.color);
             if (updated.plan_id || updated.status || updated.expiry_date) {
               setSubscription(prev => prev ? ({
@@ -1079,7 +1101,29 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     return () => clearInterval(interval);
   }, [isPaused]);
   const [activeTimer, setActiveTimer] = useState(25 * 60); // Seconds left for current client
+  const [liveClockMs, setLiveClockMs] = useState<number>(() => Date.now());
   const [showCompleteModal, setShowCompleteModal] = useState(false);
+
+  useEffect(() => {
+    if (isPaused) return;
+    const hasAttending = appointments.some((a) => a.status === 'attending');
+    if (!hasAttending) return;
+    const interval = setInterval(() => setLiveClockMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [appointments, isPaused]);
+
+  const getAptRemainingSeconds = (apt: Appointment): number => {
+    const durMin = apt.durationMinutes || dbServices.find((s) => s.name === apt.service)?.duration_minutes || 30;
+    const durSec = durMin * 60;
+    if (apt.startedAt) {
+      const startedMs = new Date(apt.startedAt).getTime();
+      if (!isNaN(startedMs)) {
+        const elapsed = Math.floor((liveClockMs - startedMs) / 1000);
+        return Math.max(0, durSec - elapsed);
+      }
+    }
+    return activeTimer;
+  };
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedAptForComplete, setSelectedAptForComplete] = useState<Appointment | null>(null);
 
@@ -1093,6 +1137,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     };
   }, [showCompleteModal, showPaymentModal]);
   const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'tarjeta' | 'transferencia' | 'credito'>('efectivo');
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [mainServiceChargePrice, setMainServiceChargePrice] = useState<number>(0);
   const [savingFavPrice, setSavingFavPrice] = useState<boolean>(false);
   const [creditPhone, setCreditPhone] = useState('');
@@ -2544,9 +2589,27 @@ const getPlanCapabilities = (planName: string) => {
           );
         })()}
         
-        {/* Open/Close + Pause buttons — above nav tabs, left-aligned */}
+        {/* Open/Close + Pause + Staff Availability buttons — above nav tabs, left-aligned */}
         {(activeTab === 'queue' || activeTab === 'agenda') && (
           <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.75rem', padding: isMobile ? '0 1rem' : '0' }}>
+            {isStaffPro && currentStaffMember && (
+              <button
+                type="button"
+                onClick={() => handleToggleStaffActive(currentStaffMember.id, currentStaffMember.isActive === false)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '0.45rem',
+                  padding: '0.4rem 0.9rem', borderRadius: 'var(--radius-md)',
+                  border: `1px solid ${currentStaffMember.isActive !== false ? 'var(--success)' : '#ef4444'}`,
+                  background: currentStaffMember.isActive !== false ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.12)',
+                  color: currentStaffMember.isActive !== false ? '#34d399' : '#f87171',
+                  fontWeight: 800, fontSize: '0.75rem', cursor: 'pointer', transition: 'all 0.2s'
+                }}
+                title="Cambia tu estado entre Disponible (activo) y No disponible"
+              >
+                <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: currentStaffMember.isActive !== false ? '#10b981' : '#ef4444' }} />
+                {currentStaffMember.isActive !== false ? 'ESTOY DISPONIBLE' : 'NO DISPONIBLE'}
+              </button>
+            )}
             <button
               onClick={() => {
                 const newState = !alarmEnabled;
@@ -3253,45 +3316,37 @@ const getPlanCapabilities = (planName: string) => {
               </div>
             )}
 
-            {appointments.filter((a: Appointment) => {
+            {(() => {
+              const filteredApts = appointments.filter((a: Appointment) => {
                 const matchesDate = a.date === selectedDate && a.status !== 'finished';
                 const matchesStaff = selectedStaffFilter === 'all' || !a.staffId || a.staffId === selectedStaffFilter;
                 return matchesDate && matchesStaff;
-            }).length === 0 ? (
-              <div className="card" style={{ textAlign: 'center', padding: '3rem', opacity: 0.5, border: '2px dashed var(--border)' }}>
-                <Calendar size={48} style={{ marginBottom: '1rem' }} />
-                <p>No hay turnos {selectedDate === getTodayStr() ? 'activos' : 'para este día'} {selectedStaffFilter !== 'all' ? 'para este profesional' : ''}.</p>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {appointments.filter((a: Appointment) => {
-                    const matchesDate = a.date === selectedDate && a.status !== 'finished';
-                    const matchesStaff = selectedStaffFilter === 'all' || !a.staffId || a.staffId === selectedStaffFilter;
-                    return matchesDate && matchesStaff;
-                }).map((apt: Appointment, idx: number) => {
-                  const isToday = selectedDate === getTodayStr();
-                  const isCancelled = apt.status === 'cancelled';
-                  
-                  // For numbering, only count active ones (#1, #2...)
-                  // We find the index among NON-cancelled and NON-finished appointments for today
-                  const activeItems = appointments.filter(a => 
-                    a.date === selectedDate && 
-                    a.status !== 'finished' && 
-                    a.status !== 'cancelled'
-                  );
-                  const activeIdx = activeItems.findIndex(a => a.id === apt.id);
+              });
 
-                  return (
-                    <div key={apt.id} className="card" style={{ 
-                      border: isCancelled ? '2px solid #ef4444' : apt.status === 'attending' ? '2px solid var(--primary)' : '1px solid var(--border)',
-                      background: isCancelled ? 'rgba(239,68,68,0.05)' : apt.status === 'attending' ? 'rgba(245,158,11,0.03)' : 'var(--surface)',
-                      position: 'relative',
-                      padding: isMobile ? '0.65rem' : '1rem',
-                      opacity: (isToday && apt.date !== getTodayStr()) ? 0.7 : 1,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: isMobile ? '0.5rem' : '0.75rem'
-                    }}>
+              if (filteredApts.length === 0) {
+                return (
+                  <div className="card" style={{ textAlign: 'center', padding: '3rem', opacity: 0.5, border: '2px dashed var(--border)' }}>
+                    <Calendar size={48} style={{ marginBottom: '1rem' }} />
+                    <p>No hay turnos {selectedDate === getTodayStr() ? 'activos' : 'para este día'} {selectedStaffFilter !== 'all' ? 'para este profesional' : ''}.</p>
+                  </div>
+                );
+              }
+
+              const renderAppointmentCard = (apt: Appointment, laneIdx: number) => {
+                const isToday = selectedDate === getTodayStr();
+                const isCancelled = apt.status === 'cancelled';
+
+                return (
+                  <div key={apt.id} className="card" style={{
+                    border: isCancelled ? '2px solid #ef4444' : apt.status === 'attending' ? '2px solid var(--primary)' : '1px solid var(--border)',
+                    background: isCancelled ? 'rgba(239,68,68,0.05)' : apt.status === 'attending' ? 'rgba(245,158,11,0.03)' : 'var(--surface)',
+                    position: 'relative',
+                    padding: isMobile ? '0.65rem' : '1rem',
+                    opacity: (isToday && apt.date !== getTodayStr()) ? 0.7 : 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: isMobile ? '0.5rem' : '0.75rem'
+                  }}>
                     {apt.date !== selectedDate && (
                       <div style={{ position: 'absolute', top: '-8px', right: '15px', background: 'var(--accent)', color: 'white', fontSize: '0.6rem', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-full)', fontWeight: 900, boxShadow: '0 2px 8px rgba(0,0,0,0.2)', zIndex: 10 }}>
                         📌 PROGRAMADA: {(() => {
@@ -3300,21 +3355,21 @@ const getPlanCapabilities = (planName: string) => {
                         })()}
                       </div>
                     )}
-                    
+
                     {/* First Row: Number + Client Info */}
                     <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-                      <div style={{ 
-                        width: isMobile ? '32px' : '40px', 
-                        height: isMobile ? '32px' : '40px', 
-                        borderRadius: '50%', 
-                        background: apt.status === 'attending' ? 'var(--primary)' : 'var(--surface-hover)', 
-                        color: apt.status === 'attending' ? 'black' : 'var(--text)', 
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                        fontWeight: 800, 
+                      <div style={{
+                        width: isMobile ? '32px' : '40px',
+                        height: isMobile ? '32px' : '40px',
+                        borderRadius: '50%',
+                        background: apt.status === 'attending' ? 'var(--primary)' : 'var(--surface-hover)',
+                        color: apt.status === 'attending' ? 'black' : 'var(--text)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        fontWeight: 800,
                         flexShrink: 0,
                         fontSize: isMobile ? '0.85rem' : '1rem'
                       }}>
-                        {idx + 1}
+                        {laneIdx + 1}
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -3332,15 +3387,15 @@ const getPlanCapabilities = (planName: string) => {
                         <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', margin: 0 }}>
                           {apt.service} {apt.staffId && `• ${staff.find(s => s.id === apt.staffId)?.name || '...'}`} • <span style={{ color: 'var(--primary)', fontWeight: 800 }}>{apt.time}</span>
                           {apt.status === 'attending' && apt.date === getTodayStr() && (
-                            <span style={{ marginLeft: '0.5rem', color: 'var(--success)', fontWeight: 900 }}>{formatTime(activeTimer)}</span>
+                            <span style={{ marginLeft: '0.5rem', color: 'var(--success)', fontWeight: 900 }}>{formatTime(getAptRemainingSeconds(apt))}</span>
                           )}
                         </p>
                       </div>
                     </div>
 
                     {/* Second Row: Compact Action Buttons */}
-                    <div style={{ 
-                      display: 'flex', 
+                    <div style={{
+                      display: 'flex',
                       gap: '0.4rem',
                       alignItems: 'center',
                       justifyContent: 'flex-start',
@@ -3348,22 +3403,22 @@ const getPlanCapabilities = (planName: string) => {
                       paddingTop: isMobile ? '0.2rem' : '0'
                     }}>
                       {isCancelled ? (
-                         <button className="btn btn-outline" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.65rem', borderColor: '#ef4444', color: '#ef4444', height: '32px', flex: 1 }} onClick={() => removeApt(apt.id)}>
-                           <Trash2 size={12} /> Quitar Alerta
-                         </button>
+                        <button className="btn btn-outline" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.65rem', borderColor: '#ef4444', color: '#ef4444', height: '32px', flex: 1 }} onClick={() => removeApt(apt.id)}>
+                          <Trash2 size={12} /> Quitar Alerta
+                        </button>
                       ) : (
                         <div style={{ display: 'flex', gap: '0.3rem', flex: 1 }}>
-                          <button 
-                            className={`btn ${apt.arrived ? 'btn-success' : 'btn-outline'}`} 
-                            style={{ 
-                              fontSize: '0.65rem', 
-                              height: '32px', 
+                          <button
+                            className={`btn ${apt.arrived ? 'btn-success' : 'btn-outline'}`}
+                            style={{
+                              fontSize: '0.65rem',
+                              height: '32px',
                               padding: '0 0.6rem',
                               flex: 1,
                               background: apt.arrived ? 'rgba(34,197,94,0.1)' : 'transparent',
                               borderColor: apt.arrived ? '#22c55e' : 'var(--border)',
                               color: apt.arrived ? '#22c55e' : 'var(--text)'
-                            }} 
+                            }}
                             onClick={async () => {
                               const newStatus = apt.arrived ? 'waiting' : 'arrived';
                               await supabase.from('appointments').update({ status: newStatus }).eq('id', apt.id);
@@ -3371,16 +3426,34 @@ const getPlanCapabilities = (planName: string) => {
                           >
                             {apt.arrived ? 'LLEGÓ' : 'LLEGADA'}
                           </button>
-                          
+
                           {apt.status === 'waiting' ? (
                             <button className="btn btn-primary" style={{ fontSize: '0.65rem', height: '32px', padding: '0 1rem', flex: 1, fontWeight: 900 }} onClick={async () => {
                               const nowIso = new Date().toISOString();
+                              const targetStaffId = apt.staffId || null;
                               setAppointments((prev: Appointment[]) => prev.map(a => {
-                                if (a.id === apt.id) return { ...a, status: 'attending', arrived: true };
-                                if (a.status === 'attending') return { ...a, status: 'waiting' };
+                                if (a.id === apt.id) return { ...a, status: 'attending', arrived: true, startedAt: nowIso };
+                                // Only switch other attending appointment for the SAME professional
+                                if (a.status === 'attending' && (a.staffId || null) === targetStaffId) {
+                                  return { ...a, status: 'waiting' };
+                                }
                                 return a;
                               }));
-                              await supabase.from('appointments').update({ status: 'waiting' }).eq('status', 'attending').eq('tenant_id', tenantId);
+                              if (targetStaffId) {
+                                await supabase
+                                  .from('appointments')
+                                  .update({ status: 'waiting' })
+                                  .eq('status', 'attending')
+                                  .eq('tenant_id', tenantId)
+                                  .eq('staff_id', targetStaffId);
+                              } else {
+                                await supabase
+                                  .from('appointments')
+                                  .update({ status: 'waiting' })
+                                  .eq('status', 'attending')
+                                  .eq('tenant_id', tenantId)
+                                  .is('staff_id', null);
+                              }
                               await supabase.from('appointments').update({ status: 'attending', started_at: nowIso }).eq('id', apt.id);
                             }}>
                               <Play size={12} fill="currentColor" style={{ marginRight: '4px' }} /> ATENDER
@@ -3392,23 +3465,23 @@ const getPlanCapabilities = (planName: string) => {
                           )}
                         </div>
                       )}
-                      
+
                       {/* Secondary Mini Actions */}
                       <div style={{ display: 'flex', gap: '0.3rem' }}>
                         {apt.status === 'waiting' && (() => {
-                            const waitingToday = appointments.filter((a: Appointment) => a.date === selectedDate && a.status !== 'finished' && a.status !== 'cancelled');
-                            const myIdx = waitingToday.findIndex((a: Appointment) => a.id === apt.id);
-                            return myIdx > 0 && waitingToday[myIdx - 1]?.status !== 'attending' ? (
-                              <button
-                                title="Adelantar"
-                                className="btn btn-outline"
-                                onClick={() => moveUp(myIdx)}
-                                style={{ color: 'var(--primary)', borderColor: 'var(--primary)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                              >
-                                ↑
-                              </button>
-                            ) : null;
-                          })()}
+                          const waitingToday = appointments.filter((a: Appointment) => a.date === selectedDate && a.status !== 'finished' && a.status !== 'cancelled');
+                          const myIdx = waitingToday.findIndex((a: Appointment) => a.id === apt.id);
+                          return myIdx > 0 && waitingToday[myIdx - 1]?.status !== 'attending' ? (
+                            <button
+                              title="Adelantar"
+                              className="btn btn-outline"
+                              onClick={() => moveUp(myIdx)}
+                              style={{ color: 'var(--primary)', borderColor: 'var(--primary)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                            >
+                              ↑
+                            </button>
+                          ) : null;
+                        })()}
                         <button
                           type="button"
                           title="Avisar turno por WhatsApp"
@@ -3448,9 +3521,9 @@ const getPlanCapabilities = (planName: string) => {
                             <MessageCircle size={15} />
                           </button>
                         )}
-                        <button 
-                          className="btn btn-outline" 
-                          onClick={() => removeApt(apt.id)} 
+                        <button
+                          className="btn btn-outline"
+                          onClick={() => removeApt(apt.id)}
                           style={{ color: 'var(--accent)', borderColor: 'var(--accent)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                         >
                           <X size={16} />
@@ -3458,9 +3531,146 @@ const getPlanCapabilities = (planName: string) => {
                       </div>
                     </div>
                   </div>
-                )})}
-              </div>
-        )}
+                );
+              };
+
+              const servicePros = staff.filter((s) => s.accessRole !== 'receptionist');
+
+              if (selectedStaffFilter === 'all' && servicePros.length > 1) {
+                const unassignedApts = filteredApts.filter((a) => !a.staffId);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+                    {servicePros.map((pro) => {
+                      const proApts = filteredApts.filter((a) => a.staffId === pro.id);
+                      const attendingPro = proApts.some((a) => a.status === 'attending');
+                      const isProActive = pro.isActive !== false;
+                      const canToggleThisPro = isOwnerOrAdmin || isReceptionist || (currentStaffMember?.id === pro.id);
+                      return (
+                        <div
+                          key={pro.id}
+                          style={{
+                            borderRadius: '18px',
+                            border: !isProActive
+                              ? '1px dashed rgba(239,68,68,0.38)'
+                              : attendingPro
+                              ? '1px solid rgba(245,158,11,0.45)'
+                              : proApts.length === 0
+                              ? '1px solid rgba(16,185,129,0.35)'
+                              : '1px solid var(--border)',
+                            background: !isProActive ? 'rgba(239,68,68,0.03)' : 'rgba(255,255,255,0.015)',
+                            opacity: !isProActive ? 0.78 : 1,
+                            padding: isMobile ? '0.75rem' : '1rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '0.75rem'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+                              {pro.imageUrl ? (
+                                <img src={pro.imageUrl} alt={pro.name} style={{ width: '34px', height: '34px', borderRadius: '50%', objectFit: 'cover', border: `1.5px solid ${isProActive ? 'var(--primary)' : '#71717a'}`, flexShrink: 0 }} />
+                              ) : (
+                                <span style={{ width: '34px', height: '34px', borderRadius: '50%', background: isProActive ? 'var(--primary)' : '#52525b', color: '#000', fontWeight: 900, fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                  {pro.name.charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: '0.92rem', fontWeight: 900, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {pro.name}
+                                </div>
+                                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                  {pro.role || 'Profesional'}
+                                </div>
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  fontSize: '0.68rem',
+                                  fontWeight: 800,
+                                  padding: '0.2rem 0.6rem',
+                                  borderRadius: '999px',
+                                  background: !isProActive
+                                    ? 'rgba(239,68,68,0.14)'
+                                    : attendingPro
+                                    ? 'rgba(245,158,11,0.16)'
+                                    : proApts.length === 0
+                                    ? 'rgba(16,185,129,0.16)'
+                                    : 'rgba(245,158,11,0.14)',
+                                  color: !isProActive
+                                    ? '#f87171'
+                                    : attendingPro
+                                    ? 'var(--primary)'
+                                    : proApts.length === 0
+                                    ? '#34d399'
+                                    : 'var(--primary)',
+                                  whiteSpace: 'nowrap'
+                                }}
+                              >
+                                {!isProActive
+                                  ? '⛔ No disponible'
+                                  : attendingPro
+                                  ? `● Atendiendo (${proApts.length})`
+                                  : proApts.length === 0
+                                  ? '● Libre ahora'
+                                  : `${proApts.length} en fila`}
+                              </span>
+                              {canToggleThisPro && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleStaffActive(pro.id, !isProActive)}
+                                  style={{
+                                    fontSize: '0.66rem',
+                                    fontWeight: 800,
+                                    padding: '0.2rem 0.55rem',
+                                    borderRadius: '999px',
+                                    border: `1px solid ${isProActive ? 'rgba(255,255,255,0.16)' : 'rgba(16,185,129,0.45)'}`,
+                                    background: isProActive ? 'rgba(255,255,255,0.05)' : 'rgba(16,185,129,0.14)',
+                                    color: isProActive ? 'var(--text-muted)' : '#34d399',
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  title={isProActive ? 'Marcar como no disponible' : 'Marcar como activo y disponible'}
+                                >
+                                  {isProActive ? 'Desactivar' : 'Activar'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {proApts.length === 0 ? (
+                            <p style={{ margin: 0, fontSize: '0.76rem', color: !isProActive ? '#f87171' : '#34d399', padding: '0.2rem 0.2rem', fontWeight: 600 }}>
+                              {!isProActive
+                                ? 'Marcado como no disponible — no recibirá nuevas reservas hasta reactivarse.'
+                                : 'Libre y disponible en este momento.'}
+                            </p>
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                              {proApts.map((apt, idx) => renderAppointmentCard(apt, idx))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {unassignedApts.length > 0 && (
+                      <div style={{ borderRadius: '18px', border: '1px dashed var(--border)', padding: isMobile ? '0.75rem' : '1rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                        <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-muted)' }}>
+                          Sin profesional asignado / Primer disponible ({unassignedApts.length})
+                        </div>
+                        {unassignedApts.map((apt, idx) => renderAppointmentCard(apt, idx))}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  {filteredApts.map((apt, idx) => renderAppointmentCard(apt, idx))}
+                </div>
+              );
+            })()}
 
             {(() => {
               const pendingAppointments = appointments.filter(a => a.status === 'pending');
@@ -4461,6 +4671,30 @@ const getPlanCapabilities = (planName: string) => {
                 ))}
               </div>
             </div>
+
+            {paymentMethod === 'transferencia' && tenantId && (
+              (() => {
+                let base = Number.isFinite(mainServiceChargePrice) ? Number(mainServiceChargePrice) : 0;
+                extraServices.forEach((ex) => { base += Number(ex.price); });
+                extraProducts.forEach((ep) => { base += Number(ep.price) * ep.quantity; });
+                const totalToTransfer = Math.max(0, base - base * (discountPercent / 100));
+                const formResp = selectedAptForComplete.customFormResponses || {};
+                const phoneEntry = Object.entries(formResp).find(([k]) => /tel|phone|whatsapp|cel|movil|móvil/i.test(k));
+                const extractedPhone = phoneEntry ? String(phoneEntry[1] || '') : '';
+                return (
+                  <BankAccountsSharePanel
+                    tenantId={tenantId}
+                    businessName={businessName}
+                    accounts={bankAccounts}
+                    onAccountsChange={setBankAccounts}
+                    amount={totalToTransfer}
+                    clientName={selectedAptForComplete.clientName}
+                    clientPhone={extractedPhone || creditPhone || null}
+                    serviceName={selectedAptForComplete.service}
+                  />
+                );
+              })()
+            )}
 
             {paymentMethod === 'credito' && (
               <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid #f59e0b', borderRadius: 'var(--radius-md)', padding: '1rem', marginBottom: '1.5rem' }}>

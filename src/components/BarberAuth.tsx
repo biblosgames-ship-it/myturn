@@ -1,20 +1,38 @@
-import React, { useState } from 'react';
-import { ShieldCheck, ArrowRight, Lock, Mail, CheckCircle2, Building2, Chrome, Sparkles } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { ShieldCheck, ArrowRight, Lock, Mail, CheckCircle2, Building2, Chrome, Sparkles, Users, LogOut } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { isGlobalAdminEmail } from '../lib/adminConfig';
 
-export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolean, onStartGuidedSetup?: () => void }> = ({ onSuccess, isSuperAdmin, onStartGuidedSetup }) => {
-  const [mode, setMode] = useState<'login' | 'register' | 'admin'>(isSuperAdmin ? 'admin' : 'login');
+export const BarberAuth: React.FC<{
+  onSuccess: () => void;
+  isSuperAdmin?: boolean;
+  onStartGuidedSetup?: () => void;
+  staffInviteEmail?: string | null;
+  currentSignedInEmail?: string | null;
+  onSwitchAccount?: () => Promise<void> | void;
+}> = ({ onSuccess, isSuperAdmin, onStartGuidedSetup, staffInviteEmail, currentSignedInEmail, onSwitchAccount }) => {
+  const [mode, setMode] = useState<'login' | 'register' | 'admin' | 'staff_invite'>(
+    isSuperAdmin ? 'admin' : staffInviteEmail ? 'staff_invite' : 'login'
+  );
+  const [staffAuthStep, setStaffAuthStep] = useState<'signup' | 'signin'>('signup');
   const [inviteValid, setInviteValid] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
   const [inviteTenantId, setInviteTenantId] = useState<string | null>(null);
   
   // Real Auth States
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(staffInviteEmail || '');
   const [password, setPassword] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    if (staffInviteEmail) {
+      setEmail(staffInviteEmail);
+      if (!isSuperAdmin) setMode('staff_invite');
+    }
+  }, [staffInviteEmail, isSuperAdmin]);
 
   const registrationStep = (() => {
     if (!inviteValid) return 1;
@@ -26,6 +44,8 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
 
   const handleGoogleLogin = async () => {
     setLoading(true);
+    setErrorMsg('');
+    setInfoMsg('');
     if (mode === 'register') {
       localStorage.setItem('myturn_pending_barber_setup', 'true');
       localStorage.setItem('myturn_new_business_onboarding', 'true');
@@ -34,12 +54,13 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
     } else if (mode === 'admin' || isSuperAdmin) {
       localStorage.setItem('myturn_last_view', 'superadmin');
     } else {
+      localStorage.removeItem('myturn_pending_barber_setup');
       localStorage.setItem('myturn_last_view', 'barber');
     }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: window.location.hostname === 'localhost' ? window.location.origin : 'https://miturno.me/'
+        redirectTo: `${window.location.origin}/`
       }
     });
     if (error) {
@@ -86,17 +107,20 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
     e.preventDefault();
     setLoading(true);
     setErrorMsg('');
+    setInfoMsg('');
 
     try {
+      const cleanEmail = email.trim().toLowerCase();
+
       if (mode === 'admin') {
-        if (!isGlobalAdminEmail(email)) {
+        if (!isGlobalAdminEmail(cleanEmail)) {
           setErrorMsg('Este correo no tiene permisos de Administrador Global.');
           setLoading(false);
           return;
         }
         
         const { data, error } = await supabase.auth.signInWithPassword({
-          email,
+          email: cleanEmail,
           password
         });
 
@@ -106,10 +130,78 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
         return;
       }
 
+      if (mode === 'staff_invite') {
+        localStorage.removeItem('myturn_pending_barber_setup');
+        localStorage.setItem('myturn_last_view', 'barber');
+
+        if (staffAuthStep === 'signup') {
+          if (password.length < 6) {
+            setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+            setLoading(false);
+            return;
+          }
+          const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+            email: cleanEmail,
+            password,
+          });
+
+          if (signUpError) {
+            const msgLower = (signUpError.message || '').toLowerCase();
+            if (msgLower.includes('already registered') || msgLower.includes('already exists')) {
+              // Auto-attempt sign in with the provided password
+              const { data: loginData, error: loginErr } = await supabase.auth.signInWithPassword({
+                email: cleanEmail,
+                password,
+              });
+              if (!loginErr && loginData.user) {
+                try { await supabase.rpc('sync_my_business_membership'); } catch {}
+                onSuccess();
+                return;
+              }
+              setStaffAuthStep('signin');
+              setErrorMsg('Este correo ya tiene cuenta en Mi Turno. Inicia sesión con tu contraseña o toca "Entrar con Google".');
+              setLoading(false);
+              return;
+            }
+            throw signUpError;
+          }
+
+          if (signUpData.session) {
+            try { await supabase.rpc('sync_my_business_membership'); } catch {}
+            onSuccess();
+            return;
+          }
+
+          setInfoMsg('¡Cuenta creada! Revisa tu correo para confirmar tu cuenta y luego inicia sesión, o toca "Entrar con Google" arriba para entrar al instante.');
+          setStaffAuthStep('signin');
+          setLoading(false);
+          return;
+        } else {
+          const { data: loginData, error: loginError } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password,
+          });
+          if (loginError) {
+            const msgLower = (loginError.message || '').toLowerCase();
+            if (msgLower.includes('invalid login credentials')) {
+              setErrorMsg('Correo o contraseña incorrectos. Si es tu primera vez en Mi Turno, toca "Crear mi contraseña (primera vez)" o "Entrar con Google".');
+              setLoading(false);
+              return;
+            }
+            throw loginError;
+          }
+          if (loginData.user) {
+            try { await supabase.rpc('sync_my_business_membership'); } catch {}
+            onSuccess();
+          }
+          return;
+        }
+      }
+
       if (mode === 'register') {
         // 1. Sign up the user in Supabase Auth
         const { data: authData, error: authError } = await supabase.auth.signUp({
-          email,
+          email: cleanEmail,
           password,
         });
 
@@ -145,22 +237,35 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
             onSuccess();
           } else {
             localStorage.setItem('myturn_pending_barber_setup', 'true');
-            setErrorMsg('¡Cuenta creada! Revisa tu bandeja de entrada para confirmar tu correo antes de iniciar sesión.');
+            setInfoMsg('¡Cuenta creada! Revisa tu bandeja de entrada para confirmar tu correo antes de iniciar sesión.');
             setMode('login');
           }
         }
       } else {
         // Login Flow
+        localStorage.removeItem('myturn_pending_barber_setup');
+        localStorage.setItem('myturn_last_view', 'barber');
         const { data, error } = await supabase.auth.signInWithPassword({
-          email,
+          email: cleanEmail,
           password
         });
-        if (error) throw error;
-        if (data.user) onSuccess();
+        if (error) {
+          const msgLower = (error.message || '').toLowerCase();
+          if (msgLower.includes('invalid login credentials')) {
+            setErrorMsg('Correo o contraseña incorrectos. Si te invitaron como profesional y es tu primera vez, toca "Activar acceso de equipo" abajo o usa "Entrar con Google".');
+            setLoading(false);
+            return;
+          }
+          throw error;
+        }
+        if (data.user) {
+          try { await supabase.rpc('sync_my_business_membership'); } catch {}
+          onSuccess();
+        }
       }
     } catch (err: any) {
       console.error("Auth Error:", err);
-      setErrorMsg(err.message || 'Error occurred during authentication.');
+      setErrorMsg(err.message || 'Ocurrió un error durante el inicio de sesión.');
     } finally {
       setLoading(false);
     }
@@ -185,18 +290,58 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
             {mode === 'admin' ? <ShieldCheck size={56} color="var(--primary)" /> : <img src="/logo-minurno-5.png" alt="Logo" style={{ width: '84px', height: '84px', objectFit: 'contain' }} />}
           </div>
           <h2 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: '0.5rem' }}>
-            {mode === 'admin' ? 'Super Admin' : (mode === 'login' ? 'Bienvenido de nuevo' : 'Crea tu Negocio')}
+            {mode === 'admin'
+              ? 'Super Admin'
+              : mode === 'staff_invite'
+                ? 'Acceso de Equipo'
+                : mode === 'login'
+                  ? 'Bienvenido de nuevo'
+                  : 'Crea tu Negocio'}
           </h2>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-            {mode === 'admin' ? 'Acceso reservado para el administrador de la red.' : (mode === 'login' ? 'Ingresa tus credenciales para continuar.' : 'Regístrate gratis o usa un código promocional.')}
+            {mode === 'admin'
+              ? 'Acceso reservado para el administrador de la red.'
+              : mode === 'staff_invite'
+                ? 'Entra con Google o crea tu contraseña usando el correo registrado por tu negocio.'
+                : mode === 'login'
+                  ? 'Ingresa tus credenciales para continuar.'
+                  : 'Regístrate gratis o usa un código promocional.'}
           </p>
         </div>
 
+        {mode === 'staff_invite' && currentSignedInEmail && staffInviteEmail && currentSignedInEmail.toLowerCase() !== staffInviteEmail.toLowerCase() && (
+          <div style={{
+            padding: '0.85rem',
+            borderRadius: 'var(--radius-md)',
+            background: 'rgba(245,158,11,0.1)',
+            border: '1px solid rgba(245,158,11,0.45)',
+            marginBottom: '1.15rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.6rem',
+            fontSize: '0.8rem',
+          }}>
+            <div style={{ color: 'var(--text)', lineHeight: 1.4 }}>
+              Actualmente tienes sesión iniciada como <strong>{currentSignedInEmail}</strong>. Para entrar como <strong>{staffInviteEmail}</strong>, cierra esta sesión primero.
+            </div>
+            {onSwitchAccount && (
+              <button
+                type="button"
+                onClick={onSwitchAccount}
+                className="btn btn-outline"
+                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem', fontSize: '0.78rem', fontWeight: 800, padding: '0.55rem' }}
+              >
+                <LogOut size={15} /> Cerrar sesión para entrar con otro correo
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Tab Toggle */}
-        {!isSuperAdmin && (
+        {!isSuperAdmin && mode !== 'staff_invite' && (
           <div style={{ display: 'flex', background: 'var(--background)', padding: '0.25rem', borderRadius: 'var(--radius-md)', marginBottom: '1.5rem' }}>
             <button 
-              onClick={() => { setMode('login'); setInviteValid(false); setErrorMsg(''); }}
+              onClick={() => { setMode('login'); setInviteValid(false); setErrorMsg(''); setInfoMsg(''); }}
               style={{ 
                 flex: 1, 
                 padding: '0.5rem', 
@@ -218,6 +363,7 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
                 }
                 setMode('register');
                 setErrorMsg('');
+                setInfoMsg('');
               }}
               style={{ 
                 flex: 1, 
@@ -232,6 +378,24 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
             >
               Soy Nuevo (30 días gratis)
             </button>
+          </div>
+        )}
+
+        {mode === 'staff_invite' && (
+          <div style={{
+            padding: '0.85rem',
+            borderRadius: 'var(--radius-md)',
+            background: 'rgba(16,185,129,0.08)',
+            border: '1px solid rgba(16,185,129,0.35)',
+            marginBottom: '1.25rem',
+            fontSize: '0.78rem',
+            color: 'var(--text)',
+            lineHeight: 1.45,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#34d399', fontWeight: 800, marginBottom: '0.25rem' }}>
+              <Users size={15} /> Invitación de Profesional / Equipo
+            </div>
+            Usa el correo <strong>{email || 'autorizado por tu negocio'}</strong>. Si es Gmail, tocar <strong>Entrar con Google</strong> te vincula al instante sin crear contraseña.
           </div>
         )}
 
@@ -333,28 +497,73 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
 
         <form style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }} onSubmit={handleSubmit}>
           {errorMsg && (
-            <div style={{ padding: '0.75rem', background: 'rgba(239,68,68,0.1)', color: '#ef4444', borderRadius: 'var(--radius-sm)', fontSize: '0.8rem', fontWeight: 600, textAlign: 'center' }}>
+            <div style={{ padding: '0.75rem', background: 'rgba(239,68,68,0.1)', color: '#ef4444', borderRadius: 'var(--radius-sm)', fontSize: '0.8rem', fontWeight: 600, textAlign: 'center', lineHeight: 1.4 }}>
               {errorMsg}
             </div>
           )}
+          {infoMsg && (
+            <div style={{ padding: '0.75rem', background: 'rgba(16,185,129,0.12)', color: '#34d399', borderRadius: 'var(--radius-sm)', fontSize: '0.8rem', fontWeight: 600, textAlign: 'center', lineHeight: 1.4 }}>
+              {infoMsg}
+            </div>
+          )}
 
-          {/* Google Login for Business and SuperAdmin */}
-          {(mode === 'login' || mode === 'admin') && (
+          {/* Google Login for Business, Staff Invite, and SuperAdmin */}
+          {(mode === 'login' || mode === 'admin' || mode === 'staff_invite') && (
             <>
               <button 
                 type="button"
+                disabled={loading}
                 onClick={handleGoogleLogin}
                 className="btn btn-outline"
-                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem', background: 'white', color: '#000', border: '1px solid #ddd' }}
+                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', background: 'white', color: '#000', border: '1px solid #ddd', fontWeight: 800, padding: '0.85rem' }}
               >
-                <Chrome size={20} /> Entrar con Google
+                <Chrome size={20} /> {mode === 'staff_invite' ? 'Entrar con Google (Recomendado)' : 'Entrar con Google'}
               </button>
               <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: 'var(--text-muted)' }}>
                 <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
-                <span style={{ fontSize: '0.7rem', fontWeight: 800 }}>O CON EMAIL</span>
+                <span style={{ fontSize: '0.7rem', fontWeight: 800 }}>O CON EMAIL Y CONTRASEÑA</span>
                 <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
               </div>
             </>
+          )}
+
+          {mode === 'staff_invite' && (
+            <div style={{ display: 'flex', background: 'var(--background)', padding: '0.2rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
+              <button
+                type="button"
+                onClick={() => { setStaffAuthStep('signup'); setErrorMsg(''); }}
+                style={{
+                  flex: 1,
+                  padding: '0.45rem 0.5rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: staffAuthStep === 'signup' ? 'var(--primary)' : 'transparent',
+                  color: staffAuthStep === 'signup' ? '#09090b' : 'var(--text-muted)',
+                  fontWeight: 800,
+                  fontSize: '0.73rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Crear contraseña (1ª vez)
+              </button>
+              <button
+                type="button"
+                onClick={() => { setStaffAuthStep('signin'); setErrorMsg(''); }}
+                style={{
+                  flex: 1,
+                  padding: '0.45rem 0.5rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: staffAuthStep === 'signin' ? 'var(--surface)' : 'transparent',
+                  color: staffAuthStep === 'signin' ? 'var(--text)' : 'var(--text-muted)',
+                  fontWeight: 700,
+                  fontSize: '0.73rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Ya tengo contraseña
+              </button>
+            </div>
           )}
 
           {mode === 'register' && !inviteValid ? (
@@ -486,14 +695,60 @@ export const BarberAuth: React.FC<{ onSuccess: () => void, isSuperAdmin?: boolea
               </div>
               <button disabled={loading} type="submit" className="btn btn-primary" style={{ 
                 width: '100%', 
-                marginBottom: '0.5rem', 
+                marginBottom: '0.25rem', 
                 opacity: loading ? 0.7 : 1,
                 border: (mode === 'register' && registrationStep === 5) ? '2px solid #10b981' : undefined,
                 boxShadow: (mode === 'register' && registrationStep === 5) ? '0 0 0 3px rgba(16, 185, 129, 0.4), 0 0 20px rgba(16, 185, 129, 0.4)' : undefined,
                 fontWeight: 900
               }}>
-                {loading ? 'Redirigiendo...' : (mode === 'admin' ? 'Entrar como Admin' : (mode === 'login' ? 'Iniciar Sesión' : 'Registrar Negocio'))}
+                {loading
+                  ? 'Procesando...'
+                  : mode === 'admin'
+                    ? 'Entrar como Admin'
+                    : mode === 'staff_invite'
+                      ? (staffAuthStep === 'signup' ? 'Crear Contraseña y Entrar' : 'Iniciar Sesión en mi Panel')
+                      : mode === 'login'
+                        ? 'Iniciar Sesión'
+                        : 'Registrar Negocio'}
               </button>
+
+              {!isSuperAdmin && mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => { setMode('staff_invite'); setStaffAuthStep('signup'); setErrorMsg(''); setInfoMsg(''); }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--primary)',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                    textDecoration: 'underline',
+                    padding: '0.25rem',
+                  }}
+                >
+                  ¿Te invitaron como profesional / equipo? Activar acceso aquí
+                </button>
+              )}
+
+              {!isSuperAdmin && mode === 'staff_invite' && !staffInviteEmail && (
+                <button
+                  type="button"
+                  onClick={() => { setMode('login'); setErrorMsg(''); setInfoMsg(''); }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    fontSize: '0.76rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                  }}
+                >
+                  ← Volver al acceso normal de negocio
+                </button>
+              )}
             </>
           )}
         </form>

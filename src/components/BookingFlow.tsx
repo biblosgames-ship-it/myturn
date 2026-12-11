@@ -62,11 +62,15 @@ export const BookingFlow: React.FC<{
 
   const generateTimeSlots = (intervalMinutes: number, dateStr: string, schedule: any[], lunch: any) => {
     if (!schedule || schedule.length === 0) return [];
-    
+    const stepMinutes = Math.max(5, intervalMinutes || 30);
+    const normalizeDay = (s: string) =>
+      (s || '').toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
     const date = new Date(dateStr + 'T00:00:00');
     const dayNameRaw = date.toLocaleDateString('es-ES', { weekday: 'long' });
     const dayName = dayNameRaw.charAt(0).toUpperCase() + dayNameRaw.slice(1);
-    const daySched = schedule.find(s => s.day === dayName);
+    const normalizedTargetDay = normalizeDay(dayName);
+    const daySched = schedule.find((s) => normalizeDay(s.day) === normalizedTargetDay);
     
     if (!daySched || !daySched.isOpen || !daySched.hours) return [];
 
@@ -86,26 +90,43 @@ export const BookingFlow: React.FC<{
       endTotalMinutes = Math.min(endTotalMinutes, cutoffTotalMinutes);
     }
 
-    // Parse lunch break
+    // Parse lunch break (supports both `enabled` and legacy `isOpen`, plus per-day `days`)
     let lunchStart = -1;
     let lunchEnd = -1;
-    if (lunch && lunch.isOpen) {
+    const isLunchEnabled = Boolean(lunch && (lunch.enabled ?? lunch.isOpen));
+    const lunchAppliesToday =
+      isLunchEnabled &&
+      (!Array.isArray(lunch.days)
+        ? true
+        : lunch.days.some((d: string) => normalizeDay(d) === normalizedTargetDay));
+
+    if (lunchAppliesToday && lunch.start && lunch.end) {
       const [lsH, lsM] = lunch.start.split(':').map(Number);
       const [leH, leM] = lunch.end.split(':').map(Number);
-      lunchStart = lsH * 60 + lsM;
-      lunchEnd = leH * 60 + leM;
+      if (!Number.isNaN(lsH) && !Number.isNaN(lsM) && !Number.isNaN(leH) && !Number.isNaN(leM)) {
+        lunchStart = lsH * 60 + lsM;
+        lunchEnd = leH * 60 + leM;
+      }
     }
 
-    while (currentTotalMinutes + intervalMinutes <= endTotalMinutes) {
-      // Check if slot falls within lunch break
-      const isLunch = currentTotalMinutes >= lunchStart && currentTotalMinutes < lunchEnd;
+    while (currentTotalMinutes + stepMinutes <= endTotalMinutes) {
+      // Check if slot overlaps with lunch break (only when lunch applies on this day)
+      const slotEndMinutes = currentTotalMinutes + stepMinutes;
+      const isLunch =
+        lunchStart >= 0 &&
+        lunchEnd > lunchStart &&
+        currentTotalMinutes < lunchEnd &&
+        slotEndMinutes > lunchStart;
       
-      if (!isLunch) {
-        const h = String(Math.floor(currentTotalMinutes / 60)).padStart(2, '0');
-        const m = String(currentTotalMinutes % 60).padStart(2, '0');
-        slots.push(`${h}:${m}`);
+      if (isLunch) {
+        currentTotalMinutes = lunchEnd > currentTotalMinutes ? lunchEnd : currentTotalMinutes + stepMinutes;
+        continue;
       }
-      currentTotalMinutes += intervalMinutes;
+
+      const h = String(Math.floor(currentTotalMinutes / 60)).padStart(2, '0');
+      const m = String(currentTotalMinutes % 60).padStart(2, '0');
+      slots.push(`${h}:${m}`);
+      currentTotalMinutes += stepMinutes;
     }
     return slots;
   };
@@ -180,26 +201,71 @@ export const BookingFlow: React.FC<{
       }
 
       // 2. Fetch Staff (exclude receptionists/secretaries who only manage front desk)
-      const { data: stData } = await supabase.from('staff_members').select('*').eq('tenant_id', tenantId);
-      if (stData) {
-        const staff = stData
-          .filter((st: any) => st.access_role !== 'receptionist' && st.is_active !== false)
-          .map(st => ({ 
-            id: st.id, 
-            name: st.name, 
-            role: st.role || 'Profesional',
-            imageUrl: st.image_url 
-          }));
+      // Also fetch today's active queue to show real-time "Libre ahora" vs "Atendiendo" badges in Step 2
+      const todayStr = getTodayStr();
+      const [{ data: stData }, { data: todayActiveApts }] = await Promise.all([
+        supabase.from('staff_members').select('*').eq('tenant_id', tenantId),
+        supabase
+          .from('appointments')
+          .select('staff_id, status')
+          .eq('tenant_id', tenantId)
+          .in('status', ['waiting', 'attending'])
+          .gte('date_time', `${todayStr}T00:00:00`)
+          .lte('date_time', `${todayStr}T23:59:59`)
+      ]);
 
-        if (staff.length === 1) {
-          // If only one pro, don't show "Any available" and auto-select
-          setDbStaff(staff);
-          setSelectedPro(staff[0]);
-        } else {
+      if (stData) {
+        const liveQueueByPro: Record<string, { attending: boolean; count: number }> = {};
+        (todayActiveApts || []).forEach((a: any) => {
+          if (!a.staff_id) return;
+          if (!liveQueueByPro[a.staff_id]) {
+            liveQueueByPro[a.staff_id] = { attending: false, count: 0 };
+          }
+          liveQueueByPro[a.staff_id].count += 1;
+          if (a.status === 'attending') liveQueueByPro[a.staff_id].attending = true;
+        });
+
+        const allServiceStaff = stData
+          .filter((st: any) => st.access_role !== 'receptionist')
+          .map((st: any) => {
+            const isActive = st.is_active !== false;
+            const stats = liveQueueByPro[st.id] || { attending: false, count: 0 };
+            return {
+              id: st.id,
+              name: st.name,
+              role: st.role || 'Profesional',
+              imageUrl: st.image_url,
+              isActive,
+              isAttendingNow: stats.attending,
+              queueCountToday: stats.count,
+              isFreeNow: isActive && stats.count === 0,
+            };
+          })
+          .sort((a: any, b: any) => Number(b.isActive) - Number(a.isActive));
+
+        const activeOnly = allServiceStaff.filter((s: any) => s.isActive);
+        const freeNowCount = activeOnly.filter((s: any) => s.isFreeNow).length;
+
+        if (allServiceStaff.length === 1 && activeOnly.length === 1) {
+          setDbStaff(allServiceStaff);
+          setSelectedPro(allServiceStaff[0]);
+        } else if (activeOnly.length > 1) {
           setDbStaff([
-            { id: 'any', name: 'Alguien disponible', role: 'El primero que se desocupe' },
-            ...staff
+            {
+              id: 'any',
+              name: 'Alguien disponible',
+              role: freeNowCount > 0
+                ? `${freeNowCount} libre${freeNowCount > 1 ? 's' : ''} ahora • El primero disponible`
+                : 'El primero que se desocupe',
+              isActive: true,
+              isFreeNow: freeNowCount > 0,
+              queueCountToday: 0,
+              isAttendingNow: false,
+            },
+            ...allServiceStaff
           ]);
+        } else {
+          setDbStaff(allServiceStaff);
         }
       }
       setIsCatalogLoading(false);
@@ -556,35 +622,81 @@ export const BookingFlow: React.FC<{
 
           {step === 2 && !isCatalogLoading && (
              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {dbStaff.map((p: any) => (
+              {dbStaff.map((p: any) => {
+                const isInactive = p.isActive === false;
+                const isFreeNow = !isInactive && Boolean(p.isFreeNow);
+                return (
                 <div 
                   key={p.id} 
-                  onClick={() => { if (!isTransitioning) { setSelectedPro(p); setSelectedTime(null); handleStepChange(3); } }}
+                  onClick={() => {
+                    if (isInactive || isTransitioning) return;
+                    setSelectedPro(p);
+                    setSelectedTime(null);
+                    handleStepChange(3);
+                  }}
                   style={{ 
-                    padding: '1.25rem 1rem', 
-                    background: selectedPro?.id === p.id ? 'rgba(245,158,11,0.1)' : 'var(--surface)',
-                    border: `1px solid ${selectedPro?.id === p.id ? 'var(--primary)' : 'var(--border)'}`,
+                    padding: '1.1rem 1rem', 
+                    background: isInactive
+                      ? 'rgba(239,68,68,0.03)'
+                      : selectedPro?.id === p.id
+                      ? 'rgba(245,158,11,0.1)'
+                      : 'var(--surface)',
+                    border: isInactive
+                      ? '1px dashed rgba(239,68,68,0.35)'
+                      : `1px solid ${selectedPro?.id === p.id ? 'var(--primary)' : isFreeNow ? 'rgba(16,185,129,0.4)' : 'var(--border)'}`,
                     borderRadius: 'var(--radius-md)',
-                    cursor: isTransitioning ? 'wait' : 'pointer',
+                    cursor: isInactive ? 'not-allowed' : isTransitioning ? 'wait' : 'pointer',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '1rem',
+                    justifyContent: 'space-between',
+                    gap: '0.85rem',
                     transition: 'all 0.2s',
-                    opacity: isTransitioning ? 0.6 : 1,
+                    opacity: isInactive ? 0.58 : isTransitioning ? 0.6 : 1,
                     pointerEvents: isTransitioning ? 'none' : 'auto'
                   }}
                 >
-                  <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: p.id === 'any' ? 'var(--surface-hover)' : 'var(--primary)', color: 'black', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '1.25rem', overflow: 'hidden' }}>
-                    {p.imageUrl ? (
-                      <img src={p.imageUrl} alt={p.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    ) : (p.id === 'any' ? '?' : (p.name || 'P').charAt(0).toUpperCase())}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', minWidth: 0 }}>
+                    <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: isInactive ? '#52525b' : p.id === 'any' ? 'var(--surface-hover)' : 'var(--primary)', color: 'black', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: '1.25rem', overflow: 'hidden', flexShrink: 0 }}>
+                      {p.imageUrl ? (
+                        <img src={p.imageUrl} alt={p.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (p.id === 'any' ? '?' : (p.name || 'P').charAt(0).toUpperCase())}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <p style={{ fontWeight: 800, margin: 0 }}>{p.name || 'Profesional'}</p>
+                      <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0, marginTop: '0.2rem' }}>{p.role}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p style={{ fontWeight: 800, margin: 0 }}>{p.name || 'Profesional'}</p>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0, marginTop: '0.2rem' }}>{p.role}</p>
-                  </div>
+                  <span
+                    style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      padding: '0.22rem 0.6rem',
+                      borderRadius: '999px',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      background: isInactive
+                        ? 'rgba(239,68,68,0.16)'
+                        : isFreeNow
+                        ? 'rgba(16,185,129,0.18)'
+                        : 'rgba(245,158,11,0.15)',
+                      color: isInactive
+                        ? '#f87171'
+                        : isFreeNow
+                        ? '#34d399'
+                        : 'var(--primary)'
+                    }}
+                  >
+                    {isInactive
+                      ? '⛔ No disponible'
+                      : isFreeNow
+                      ? '● Libre ahora'
+                      : p.isAttendingNow
+                      ? `● Atendiendo (${p.queueCountToday})`
+                      : `${p.queueCountToday} en fila`}
+                  </span>
                 </div>
-              ))}
+                );
+              })}
              </div>
           )}
 
@@ -694,7 +806,9 @@ export const BookingFlow: React.FC<{
                     });
 
                     const currentCount = overlappingApps.length;
-                    const maxCapacity = selectedService?.capacity || 1;
+                    const baseCapacity = selectedService?.capacity || 1;
+                    const activeProsCount = Math.max(1, dbStaff.filter(p => p.id !== 'any' && p.isActive !== false).length);
+                    const maxCapacity = selectedPro?.id === 'any' ? baseCapacity * activeProsCount : baseCapacity;
                     const isFull = currentCount >= maxCapacity;
                     
                     // NEW: check if time is in the past for today

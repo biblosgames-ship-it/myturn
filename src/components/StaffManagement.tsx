@@ -12,7 +12,8 @@ import {
   Copy,
   Check,
   Edit3,
-  UserCheck
+  UserCheck,
+  MessageCircle
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { StaffMember } from './FinanceManagement';
@@ -301,19 +302,45 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
     }
   };
 
-  const copyInviteInstructions = async (member: StaffMember) => {
-    const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/para-negocios` : 'https://miturno.me';
+  const buildInviteMessage = (member: StaffMember) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://www.miturno.me';
+    const inviteParams = new URLSearchParams({ staff_invite: '1' });
+    if (member.email) inviteParams.set('email', member.email.trim().toLowerCase());
+    const loginUrl = `${origin}/?${inviteParams.toString()}`;
     const roleDesc =
       member.accessRole === 'receptionist'
         ? 'Secretaria / Recepción (gestión de turnos del equipo)'
         : 'Profesional (tu propia cola, agenda y perfil)';
-    const text = `Hola ${member.name}, ya tienes acceso en Mi Turno como ${roleDesc}.\n\n1. Entra a ${loginUrl}\n2. Toca "Ya tengo cuenta" e inicia sesión con tu correo: ${member.email || '(tu correo registrado)'}\n3. Se abrirá automáticamente tu panel de trabajo.`;
+    return `Hola ${member.name}, ya tienes acceso en Mi Turno como ${roleDesc}.\n\n1. Entra directamente aquí: ${loginUrl}\n2. Toca "Entrar con Google" (o crea tu contraseña por primera vez) usando tu correo: ${member.email || '(tu correo registrado)'}\n3. Se abrirá automáticamente tu panel de trabajo.`;
+  };
+
+  const copyInviteInstructions = async (member: StaffMember) => {
+    const text = buildInviteMessage(member);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(member.id);
       setTimeout(() => setCopiedId(null), 2200);
     } catch {
       alert(text);
+    }
+  };
+
+  const shareInviteViaWhatsApp = (member: StaffMember) => {
+    const text = buildInviteMessage(member);
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
+
+  const toggleStaffAvailability = async (member: StaffMember) => {
+    const nextActive = member.isActive === false;
+    setStaff((prev) => prev.map((s) => (s.id === member.id ? { ...s, isActive: nextActive } : s)));
+    const { error } = await supabase
+      .from('staff_members')
+      .update({ is_active: nextActive })
+      .eq('id', member.id);
+    if (error) {
+      console.error('Error actualizando disponibilidad:', error);
+      setStaff((prev) => prev.map((s) => (s.id === member.id ? { ...s, isActive: !nextActive } : s)));
+      alert('No se pudo actualizar la disponibilidad. Verifica que la migración v62 esté aplicada en Supabase.');
     }
   };
 
@@ -428,6 +455,53 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
                 </div>
               </div>
 
+              {/* Active / Available Status Toggle */}
+              {!isReceptionist && (
+                <button
+                  type="button"
+                  onClick={() => toggleStaffAvailability(s)}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.55rem 0.75rem',
+                    borderRadius: 'var(--radius-sm)',
+                    border: s.isActive !== false ? '1px solid rgba(16,185,129,0.45)' : '1px solid rgba(239,68,68,0.4)',
+                    background: s.isActive !== false ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.08)',
+                    color: s.isActive !== false ? '#34d399' : '#f87171',
+                    fontSize: '0.76rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                  title="Toca para activar o desactivar la disponibilidad de este profesional"
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <span
+                      style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        background: s.isActive !== false ? '#10b981' : '#ef4444',
+                      }}
+                    />
+                    {s.isActive !== false ? 'Activo • Disponible para clientes' : 'Inactivo • No disponible hoy'}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '0.66rem',
+                      padding: '0.12rem 0.45rem',
+                      borderRadius: '999px',
+                      background: 'rgba(0,0,0,0.22)',
+                      color: 'inherit',
+                    }}
+                  >
+                    {s.isActive !== false ? 'Desactivar' : 'Activar'}
+                  </span>
+                </button>
+              )}
+
               {/* Independent Login Access Box */}
               <div
                 style={{
@@ -456,31 +530,52 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
                 </div>
 
                 {s.email ? (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.76rem', color: 'var(--text)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--text)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                       {s.email}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => copyInviteInstructions(s)}
-                      style={{
-                        background: copiedId === s.id ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.06)',
-                        border: '1px solid var(--border)',
-                        borderRadius: '7px',
-                        color: copiedId === s.id ? '#34d399' : 'var(--text)',
-                        fontSize: '0.66rem',
-                        fontWeight: 800,
-                        padding: '0.25rem 0.5rem',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.25rem',
-                        flexShrink: 0
-                      }}
-                    >
-                      {copiedId === s.id ? <Check size={11} /> : <Copy size={11} />}
-                      {copiedId === s.id ? 'Copiado' : 'Invitar'}
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => shareInviteViaWhatsApp(s)}
+                        title="Enviar invitación por WhatsApp"
+                        style={{
+                          background: 'rgba(34,197,94,0.14)',
+                          border: '1px solid rgba(34,197,94,0.4)',
+                          borderRadius: '7px',
+                          color: '#4ade80',
+                          fontSize: '0.66rem',
+                          fontWeight: 800,
+                          padding: '0.25rem 0.45rem',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.22rem',
+                        }}
+                      >
+                        <MessageCircle size={11} /> WA
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyInviteInstructions(s)}
+                        style={{
+                          background: copiedId === s.id ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.06)',
+                          border: '1px solid var(--border)',
+                          borderRadius: '7px',
+                          color: copiedId === s.id ? '#34d399' : 'var(--text)',
+                          fontSize: '0.66rem',
+                          fontWeight: 800,
+                          padding: '0.25rem 0.5rem',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                        }}
+                      >
+                        {copiedId === s.id ? <Check size={11} /> : <Copy size={11} />}
+                        {copiedId === s.id ? 'Copiado' : 'Invitar'}
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <button

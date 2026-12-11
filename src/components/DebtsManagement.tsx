@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { Transaction } from './FinanceManagement';
+import { BankAccountsSharePanel } from './BankAccountsSharePanel';
+import { BankAccount, formatCompactBankAccountsList, resolveBankAccounts } from '../lib/bankAccountsUtils';
 
 export interface CustomerDebt {
   id: string;
@@ -58,6 +60,7 @@ export const DebtsManagement: React.FC<DebtsManagementProps> = ({
   const [settleAmount, setSettleAmount] = useState<number>(0);
   const [settleMethod, setSettleMethod] = useState<'efectivo' | 'tarjeta' | 'transferencia'>('efectivo');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
 
   // New Debt Form
   const [newDebt, setNewDebt] = useState({
@@ -93,6 +96,14 @@ export const DebtsManagement: React.FC<DebtsManagementProps> = ({
   useEffect(() => {
     if (tenantId) {
       fetchDebts();
+      supabase
+        .from('tenants')
+        .select('*')
+        .eq('id', tenantId)
+        .single()
+        .then(({ data }) => {
+          setBankAccounts(resolveBankAccounts(tenantId, (data as any)?.bank_accounts));
+        });
     }
   }, [tenantId]);
 
@@ -299,7 +310,11 @@ export const DebtsManagement: React.FC<DebtsManagementProps> = ({
       month: 'long'
     });
 
-    const msg = `¡Hola ${debt.client_name}! 👋 Te saludamos cordialmente de *${businessName || 'la barbería'}*.\n\nTe escribimos para recordarte con mucho cariño tu balance pendiente de *$${remaining.toFixed(2)}* correspondiente al servicio de *${debt.service_name || 'corte'}* del pasado ${dateStr}.\n\nPuedes pasar a saldarlo en el local o si prefieres realizar transferencia bancaria, avísanos para enviarte los datos.\n\n¡Muchas gracias por tu preferencia y que tengas un excelente día! 💈`;
+    const bankSection = bankAccounts.length > 0
+      ? `\n\nPuedes pasar a saldarlo en el local o realizar transferencia a:\n\n${formatCompactBankAccountsList(bankAccounts)}\n\nCuando transfieras, por favor envíanos el comprobante por aquí.`
+      : '\n\nPuedes pasar a saldarlo en el local o si prefieres realizar transferencia bancaria, avísanos para enviarte los datos.';
+
+    const msg = `¡Hola ${debt.client_name}! 👋 Te saludamos cordialmente de *${businessName || 'nuestro negocio'}*.\n\nTe escribimos para recordarte con mucho cariño tu balance pendiente de *$${remaining.toFixed(2)}* correspondiente al servicio de *${debt.service_name || 'servicio'}* del pasado ${dateStr}.${bankSection}\n\n¡Muchas gracias por tu preferencia y que tengas un excelente día! 🙏`;
 
     const cleanPhone = phone.replace('+', '');
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
@@ -607,6 +622,19 @@ export const DebtsManagement: React.FC<DebtsManagementProps> = ({
                 ))}
               </div>
             </div>
+
+            {settleMethod === 'transferencia' && selectedDebtForSettle && (
+              <BankAccountsSharePanel
+                tenantId={tenantId}
+                businessName={businessName}
+                accounts={bankAccounts}
+                onAccountsChange={setBankAccounts}
+                amount={settleAmount}
+                clientName={selectedDebtForSettle.client_name}
+                clientPhone={selectedDebtForSettle.client_phone || null}
+                serviceName={selectedDebtForSettle.service_name || 'Saldo pendiente'}
+              />
+            )}
 
             <div style={{ display: 'flex', gap: '0.75rem' }}>
               <button

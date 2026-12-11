@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { compressImage, formatBytes } from '../lib/imageCompression';
+import { BankAccountsSharePanel } from './BankAccountsSharePanel';
+import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 
 export interface Product {
   id: string;
@@ -61,6 +63,25 @@ export const InventoryManagement: React.FC<InventoryManagementProps> = ({ tenant
   const [quickSaleMethod, setQuickSaleMethod] = useState<'efectivo' | 'tarjeta' | 'transferencia'>('efectivo');
   const [quickSaleSuccess, setQuickSaleSuccess] = useState<string | null>(null);
   const [isProcessingSale, setIsProcessingSale] = useState(false);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [businessName, setBusinessName] = useState<string>('');
+
+  // Load business bank accounts for transfer checkout sharing
+  useEffect(() => {
+    if (!tenantId) return;
+    let active = true;
+    supabase
+      .from('tenants')
+      .select('*')
+      .eq('id', tenantId)
+      .single()
+      .then(({ data }) => {
+        if (!active) return;
+        if (data?.name) setBusinessName(data.name);
+        setBankAccounts(resolveBankAccounts(tenantId, (data as any)?.bank_accounts));
+      });
+    return () => { active = false; };
+  }, [tenantId]);
 
   // 1. Resolve Effective Tenant ID
   useEffect(() => {
@@ -1331,6 +1352,21 @@ export const InventoryManagement: React.FC<InventoryManagementProps> = ({ tenant
                 ))}
               </div>
             </div>
+
+            {quickSaleMethod === 'transferencia' && tenantId && (
+              <BankAccountsSharePanel
+                tenantId={tenantId}
+                businessName={businessName}
+                accounts={bankAccounts}
+                onAccountsChange={setBankAccounts}
+                amount={quickSaleCart.reduce((sum, item) => sum + item.product.price * item.quantity, 0)}
+                serviceName={
+                  quickSaleCart.length > 0
+                    ? quickSaleCart.map((i) => `${i.quantity}x ${i.product.name}`).join(', ')
+                    : 'Compra en tienda'
+                }
+              />
+            )}
 
             {/* Action buttons */}
             <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '0.5rem' }}>

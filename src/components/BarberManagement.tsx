@@ -5,7 +5,7 @@ import {
   Smile, Wind, Droplets, Briefcase, ShoppingBag, Bold, Italic, Underline, Type, 
   Image as ImageIcon, Eye, X, Minus, Sparkles, Cross, Wrench, Shield, Calculator, Building, 
   Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Camera,
-  Megaphone, Lock, ExternalLink, MapPin, Navigation
+  Megaphone, Lock, ExternalLink, MapPin, Navigation, Landmark, Copy, Check, MessageCircle, Share2
 } from 'lucide-react';
 
 import { supabase } from '../lib/supabase';
@@ -14,6 +14,31 @@ import { compressImage, formatBytes } from '../lib/imageCompression';
 import { BUSINESS_NICHE_PRESETS, getPresetById, resolveNichePresetFromTenant } from '../lib/businessPresets';
 import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
+import {
+  ACCOUNT_TYPE_OPTIONS,
+  BankAccount,
+  POPULAR_BANK_PRESETS,
+  copyOrShareText,
+  formatBankAccountMessage,
+  openWhatsAppWithText,
+  resolveBankAccounts,
+  saveBankAccountsForTenant,
+  setLocalBankAccounts,
+} from '../lib/bankAccountsUtils';
+
+const ALL_WEEK_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] as const;
+const WEEKDAYS_ONLY: string[] = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+const DAY_SHORT_LABELS: Record<string, string> = {
+  Lunes: 'Lun',
+  Martes: 'Mar',
+  Miércoles: 'Mié',
+  Jueves: 'Jue',
+  Viernes: 'Vie',
+  Sábado: 'Sáb',
+  Domingo: 'Dom',
+};
+const normalizeDayKey = (d: string) =>
+  (d || '').toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 const resolveNicheIdFromTenant = (category?: string | null, industry?: string | null): string => {
   return resolveNichePresetFromTenant(category, industry).id;
@@ -79,12 +104,22 @@ interface DaySchedule {
 
 
 export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) => {
-  const [activeTab, setActiveTab] = useState<'services' | 'schedule' | 'brand' | 'reviews' | 'form' | 'promotions'>('brand');
+  const [activeTab, setActiveTab] = useState<'services' | 'schedule' | 'banks' | 'brand' | 'reviews' | 'form' | 'promotions'>('brand');
   const [favPriceDrafts, setFavPriceDrafts] = useState<Record<string, string>>({});
   const [currentTenantId, setCurrentTenantId] = useState<string | null>(tenantId);
   const [tenantPlan, setTenantPlan] = useState<string>('Free');
   const [customPromotions, setCustomPromotions] = useState<CustomPromotion[]>([]);
   const [showGlobalAds, setShowGlobalAds] = useState(true);
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [copiedBankId, setCopiedBankId] = useState<string | null>(null);
+  const [newBankAccount, setNewBankAccount] = useState({
+    bankName: 'Banreservas',
+    accountType: 'Cuenta de Ahorros',
+    accountNumber: '',
+    holderName: '',
+    idDocument: '',
+    notes: '',
+  });
 
 
 
@@ -99,7 +134,12 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
     { day: 'Sábado', isOpen: false, hours: '09:00 - 14:00' },
     { day: 'Domingo', isOpen: false, hours: '09:00 - 14:00' },
   ]);
-  const [lunchBreak, setLunchBreak] = useState({ start: '13:00', end: '14:00', enabled: true });
+  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[] }>({
+    start: '13:00',
+    end: '14:00',
+    enabled: true,
+    days: [...WEEKDAYS_ONLY],
+  });
   const [brand, setBrand] = useState({
     name: '',
     professionalName: '',
@@ -218,7 +258,19 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
           setShowGlobalAds(tenant.show_global_ads);
         }
         if (tenant.schedule) setWeeksSchedule(tenant.schedule);
-        if (tenant.lunch_break) setLunchBreak(tenant.lunch_break);
+        if (tenant.lunch_break) {
+          const lb = tenant.lunch_break as any;
+          const loadedDays: string[] = Array.isArray(lb.days)
+            ? lb.days
+            : [...ALL_WEEK_DAYS];
+          setLunchBreak({
+            start: lb.start || '13:00',
+            end: lb.end || '14:00',
+            enabled: Boolean(lb.enabled ?? lb.isOpen),
+            days: loadedDays,
+          });
+        }
+        setBankAccounts(resolveBankAccounts(tenantId, (tenant as any).bank_accounts));
         
         // Fetch Reviews (filtered by tenantId)
         const { data: revs } = await supabase.from('reviews').select('*').eq('tenant_id', tenantId).order('created_at', { ascending: false });
@@ -385,9 +437,12 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         custom_form_config: brand.customFormConfig,
         schedule: weeksSchedule,
         lunch_break: lunchBreak,
+        bank_accounts: bankAccounts,
         custom_promotions: customPromotions,
         show_global_ads: showGlobalAds
       };
+
+      setLocalBankAccounts(tenantId, bankAccounts);
 
       // Try logo_url first (official Supabase schema default)
       let tenantError: any = null;
@@ -401,6 +456,9 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         const retryPayload: any = { ...basePayload };
         if (resLogoUrl.error.message?.includes('cover_url')) {
           delete retryPayload.cover_url;
+        }
+        if (resLogoUrl.error.message?.includes('bank_accounts')) {
+          delete retryPayload.bank_accounts;
         }
         if (resLogoUrl.error.message?.includes('latitude') || resLogoUrl.error.message?.includes('longitude')) {
           delete retryPayload.latitude;
@@ -616,6 +674,24 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
           }}
         >
           Horarios y Descansos
+        </button>
+        <button 
+          onClick={() => setActiveTab('banks')}
+          style={{ 
+            background: 'none', 
+            border: 'none', 
+            color: activeTab === 'banks' ? 'var(--primary)' : 'var(--text-muted)',
+            fontWeight: 700,
+            cursor: 'pointer',
+            padding: '0.5rem 1rem',
+            borderBottom: activeTab === 'banks' ? '2px solid var(--primary)' : 'none',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem'
+          }}
+        >
+          <Landmark size={15} />
+          Cuentas de Banco
         </button>
         <button 
           onClick={() => setActiveTab('reviews')}
@@ -2072,12 +2148,441 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                   />
                 </div>
               </div>
-              <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-                {lunchBreak.enabled 
-                  ? `Bloqueo automático de ${lunchBreak.start} a ${lunchBreak.end} todos los días laborables.`
-                  : 'Descanso de almuerzo desactivado.'}
+
+              {(() => {
+                const activeLunchDays = Array.isArray(lunchBreak.days) ? lunchBreak.days : [...ALL_WEEK_DAYS];
+                const hasLunchOnDay = (day: string) =>
+                  activeLunchDays.some((d) => normalizeDayKey(d) === normalizeDayKey(day));
+                const toggleLunchDay = (day: string, shouldHaveLunch: boolean) => {
+                  const filtered = activeLunchDays.filter((d) => normalizeDayKey(d) !== normalizeDayKey(day));
+                  const nextDays = shouldHaveLunch
+                    ? ALL_WEEK_DAYS.filter((wd) => wd === day || filtered.some((f) => normalizeDayKey(f) === normalizeDayKey(wd)))
+                    : filtered;
+                  setLunchBreak({ ...lunchBreak, days: [...nextDays] });
+                };
+
+                const excludeSaturday = !hasLunchOnDay('Sábado');
+                const excludeSunday = !hasLunchOnDay('Domingo');
+                const orderedActiveDays = ALL_WEEK_DAYS.filter((d) => hasLunchOnDay(d));
+                const isOnlyMonToFri =
+                  orderedActiveDays.length === 5 &&
+                  WEEKDAYS_ONLY.every((wd) => orderedActiveDays.includes(wd as any));
+                const continuousWeekend: string[] = [];
+                if (excludeSaturday) continuousWeekend.push('Sábado');
+                if (excludeSunday) continuousWeekend.push('Domingo');
+
+                return (
+                  <>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.55rem',
+                        opacity: lunchBreak.enabled ? 1 : 0.45,
+                        pointerEvents: lunchBreak.enabled ? 'auto' : 'none',
+                        paddingTop: '0.35rem',
+                        borderTop: '1px dashed var(--border)',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                        Horario corrido (sin descanso)
+                      </span>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem' }}>
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.5rem',
+                            padding: '0.5rem 0.75rem',
+                            borderRadius: 'var(--radius-sm)',
+                            border: `1px solid ${excludeSaturday ? 'var(--primary)' : 'var(--border)'}`,
+                            background: excludeSaturday ? 'rgba(245,158,11,0.12)' : 'var(--surface)',
+                            color: excludeSaturday ? 'var(--text)' : 'var(--text-muted)',
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            flex: '1 1 200px',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={excludeSaturday}
+                            disabled={!lunchBreak.enabled}
+                            onChange={(e) => toggleLunchDay('Sábado', !e.target.checked)}
+                            style={{ cursor: 'pointer', accentColor: 'var(--primary)', width: '16px', height: '16px' }}
+                          />
+                          <span>Sábados corrido (sin descanso)</span>
+                        </label>
+
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.5rem',
+                            padding: '0.5rem 0.75rem',
+                            borderRadius: 'var(--radius-sm)',
+                            border: `1px solid ${excludeSunday ? 'var(--primary)' : 'var(--border)'}`,
+                            background: excludeSunday ? 'rgba(245,158,11,0.12)' : 'var(--surface)',
+                            color: excludeSunday ? 'var(--text)' : 'var(--text-muted)',
+                            fontSize: '0.82rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            flex: '1 1 200px',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={excludeSunday}
+                            disabled={!lunchBreak.enabled}
+                            onChange={(e) => toggleLunchDay('Domingo', !e.target.checked)}
+                            style={{ cursor: 'pointer', accentColor: 'var(--primary)', width: '16px', height: '16px' }}
+                          />
+                          <span>Domingos corrido (sin descanso)</span>
+                        </label>
+                      </div>
+
+                      <div style={{ marginTop: '0.25rem' }}>
+                        <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>
+                          Días en los que SÍ aplica el descanso (toca para activar/quitar):
+                        </span>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                          {ALL_WEEK_DAYS.map((day) => {
+                            const active = hasLunchOnDay(day);
+                            return (
+                              <button
+                                key={day}
+                                type="button"
+                                disabled={!lunchBreak.enabled}
+                                onClick={() => toggleLunchDay(day, !active)}
+                                style={{
+                                  padding: '0.35rem 0.65rem',
+                                  borderRadius: '999px',
+                                  border: active ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                                  background: active ? 'rgba(245,158,11,0.18)' : 'var(--background)',
+                                  color: active ? 'var(--primary)' : 'var(--text-muted)',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  textDecoration: active ? 'none' : 'line-through',
+                                }}
+                              >
+                                {DAY_SHORT_LABELS[day] || day}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p style={{ fontSize: '0.8125rem', color: 'var(--text-muted)', margin: 0 }}>
+                      {!lunchBreak.enabled
+                        ? 'Descanso de almuerzo desactivado.'
+                        : orderedActiveDays.length === 0
+                          ? 'Ningún día marcado con descanso: todos los días laborables trabajan horario corrido.'
+                          : isOnlyMonToFri
+                            ? `Bloqueo automático de ${lunchBreak.start} a ${lunchBreak.end} de Lunes a Viernes (Sábado y Domingo horario corrido).`
+                            : `Bloqueo automático de ${lunchBreak.start} a ${lunchBreak.end} en: ${orderedActiveDays.join(', ')}${continuousWeekend.length > 0 ? ` (${continuousWeekend.join(' y ')} horario corrido)` : ''}.`}
+                    </p>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        ) : activeTab === 'banks' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            <div>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 850, margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Landmark size={22} color="var(--primary)" /> Cuentas Bancarias para Transferencias
+              </h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: '0.25rem', marginBottom: 0 }}>
+                Registra las cuentas donde recibes transferencias. Cuando elijas <strong>📲 TRANSF.</strong> al cobrar un servicio o venta, podrás enviarle los datos y el monto exacto al cliente por WhatsApp o copiarlos en 1 toque.
               </p>
             </div>
+
+            {/* Formulario para agregar cuenta */}
+            <div
+              style={{
+                padding: '1.15rem',
+                background: 'var(--background)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.85rem',
+              }}
+            >
+              <div style={{ fontWeight: 800, fontSize: '0.82rem', color: 'var(--primary)', textTransform: 'uppercase' }}>
+                + Agregar Cuenta Bancaria
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                    BANCO *
+                  </label>
+                  <input
+                    list="miturno-bank-presets-settings"
+                    value={newBankAccount.bankName}
+                    onChange={(e) => setNewBankAccount({ ...newBankAccount, bankName: e.target.value })}
+                    placeholder="Ej: Banreservas, Popular, BHD..."
+                    className="input"
+                    style={{ width: '100%' }}
+                  />
+                  <datalist id="miturno-bank-presets-settings">
+                    {POPULAR_BANK_PRESETS.map((bank) => (
+                      <option key={bank} value={bank} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                    TIPO DE CUENTA
+                  </label>
+                  <select
+                    value={newBankAccount.accountType}
+                    onChange={(e) => setNewBankAccount({ ...newBankAccount, accountType: e.target.value })}
+                    className="input"
+                    style={{ width: '100%' }}
+                  >
+                    {ACCOUNT_TYPE_OPTIONS.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                    NÚMERO DE CUENTA *
+                  </label>
+                  <input
+                    type="text"
+                    value={newBankAccount.accountNumber}
+                    onChange={(e) => setNewBankAccount({ ...newBankAccount, accountNumber: e.target.value })}
+                    placeholder="Ej: 960-123456-7"
+                    className="input"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                    TITULAR DE LA CUENTA
+                  </label>
+                  <input
+                    type="text"
+                    value={newBankAccount.holderName}
+                    onChange={(e) => setNewBankAccount({ ...newBankAccount, holderName: e.target.value })}
+                    placeholder="Nombre del titular o negocio"
+                    className="input"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                    CÉDULA / RNC (OPCIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    value={newBankAccount.idDocument}
+                    onChange={(e) => setNewBankAccount({ ...newBankAccount, idDocument: e.target.value })}
+                    placeholder="Ej: 001-1234567-8"
+                    className="input"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                    NOTA ADICIONAL (OPCIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    value={newBankAccount.notes}
+                    onChange={(e) => setNewBankAccount({ ...newBankAccount, notes: e.target.value })}
+                    placeholder="Ej: Enviar comprobante por WhatsApp"
+                    className="input"
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={async () => {
+                  if (!newBankAccount.bankName.trim() || !newBankAccount.accountNumber.trim()) {
+                    alert('Ingresa el nombre del banco y el número de cuenta.');
+                    return;
+                  }
+                  const next: BankAccount[] = [
+                    ...bankAccounts,
+                    {
+                      id: `bank-${Date.now()}`,
+                      bankName: newBankAccount.bankName.trim(),
+                      accountType: newBankAccount.accountType.trim() || 'Cuenta de Ahorros',
+                      accountNumber: newBankAccount.accountNumber.trim(),
+                      holderName: newBankAccount.holderName.trim(),
+                      idDocument: newBankAccount.idDocument.trim(),
+                      notes: newBankAccount.notes.trim(),
+                    },
+                  ];
+                  setBankAccounts(next);
+                  await saveBankAccountsForTenant(tenantId, next);
+                  setNewBankAccount({
+                    bankName: 'Banreservas',
+                    accountType: 'Cuenta de Ahorros',
+                    accountNumber: '',
+                    holderName: '',
+                    idDocument: '',
+                    notes: '',
+                  });
+                }}
+                style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.6rem 1.1rem', fontWeight: 800 }}
+              >
+                <Plus size={16} /> Agregar Cuenta
+              </button>
+            </div>
+
+            {/* Lista de cuentas guardadas */}
+            {bankAccounts.length === 0 ? (
+              <div style={{ padding: '1.5rem', textAlign: 'center', borderRadius: 'var(--radius-md)', border: '1px dashed var(--border)', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                Todavía no tienes cuentas registradas. Agrega tu cuenta de Banreservas, Popular, BHD o Qik arriba.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {bankAccounts.map((acc) => {
+                  const isCopied = copiedBankId === acc.id;
+                  return (
+                    <div
+                      key={acc.id}
+                      style={{
+                        padding: '1rem',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--border)',
+                        background: 'var(--background)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.65rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem' }}>
+                        <div>
+                          <div style={{ fontWeight: 800, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            <span>{acc.bankName}</span>
+                            <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: '999px', background: 'rgba(245,158,11,0.12)', color: 'var(--primary)' }}>
+                              {acc.accountType}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--primary)', marginTop: '0.2rem' }}>
+                            {acc.accountNumber}
+                          </div>
+                          {(acc.holderName || acc.idDocument) && (
+                            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                              {acc.holderName}
+                              {acc.holderName && acc.idDocument ? ' • ' : ''}
+                              {acc.idDocument ? `Cédula/RNC: ${acc.idDocument}` : ''}
+                            </div>
+                          )}
+                          {acc.notes && (
+                            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '0.15rem', fontStyle: 'italic' }}>
+                              Nota: {acc.notes}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`¿Eliminar la cuenta de ${acc.bankName}?`)) return;
+                            const next = bankAccounts.filter((b) => b.id !== acc.id);
+                            setBankAccounts(next);
+                            await saveBankAccountsForTenant(tenantId, next);
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.25rem' }}
+                          title="Eliminar cuenta"
+                        >
+                          <Trash2 size={17} />
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const msg = formatBankAccountMessage(acc, { businessName: brand.name });
+                            openWhatsAppWithText(msg);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.8rem',
+                            borderRadius: '8px',
+                            border: '1px solid rgba(34,197,94,0.45)',
+                            background: 'rgba(34,197,94,0.12)',
+                            color: '#4ade80',
+                            fontWeight: 800,
+                            fontSize: '0.78rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <MessageCircle size={14} /> Probar por WhatsApp
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const msg = formatBankAccountMessage(acc, { businessName: brand.name });
+                            await copyOrShareText(msg, 'copy');
+                            setCopiedBankId(acc.id);
+                            window.setTimeout(() => setCopiedBankId((p) => (p === acc.id ? null : p)), 2200);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.8rem',
+                            borderRadius: '8px',
+                            border: '1px solid var(--border)',
+                            background: 'var(--surface)',
+                            color: isCopied ? '#10b981' : 'var(--text)',
+                            fontWeight: 700,
+                            fontSize: '0.78rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {isCopied ? <Check size={14} /> : <Copy size={14} />}
+                          {isCopied ? '¡Copiada!' : 'Copiar texto'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const msg = formatBankAccountMessage(acc, { businessName: brand.name });
+                            await copyOrShareText(msg, 'share', `Cuenta ${acc.bankName}`);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.45rem 0.8rem',
+                            borderRadius: '8px',
+                            border: '1px solid var(--border)',
+                            background: 'var(--surface)',
+                            color: 'var(--text)',
+                            fontWeight: 700,
+                            fontSize: '0.78rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Share2 size={14} /> Compartir
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : activeTab === 'promotions' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>

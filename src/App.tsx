@@ -68,6 +68,15 @@ function App() {
     if (urlToken) return urlToken;
     return localStorage.getItem('myturn_pending_claim_token');
   });
+  const [staffInviteEmail, setStaffInviteEmail] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('staff_invite') === '1') {
+      const em = (params.get('email') || '').trim().toLowerCase();
+      return em || '';
+    }
+    return null;
+  });
 
   const [loading, setLoading] = useState(true);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
@@ -133,7 +142,12 @@ function App() {
       } else if (newView === 'guided_setup' && !SETUP_PATHS.includes(currentPath)) {
         window.history.pushState({}, '', '/empezar');
       } else if (
-        (newView === 'client' || newView === 'landing' || newView === 'barber' || newView === 'superadmin') &&
+        (newView === 'client' ||
+          newView === 'landing' ||
+          newView === 'barber' ||
+          newView === 'superadmin' ||
+          newView === 'barber_login' ||
+          newView === 'superadmin_login') &&
         (LANDING_PATHS.includes(currentPath) || SETUP_PATHS.includes(currentPath))
       ) {
         window.history.pushState({}, '', '/');
@@ -225,7 +239,13 @@ function App() {
         initialRouteDoneRef.current = true;
         const params = new URLSearchParams(window.location.search);
         const barberId = params.get('barber');
-        if (barberId) {
+        const isStaffInvite = params.get('staff_invite') === '1';
+        if (isStaffInvite) {
+          const em = (params.get('email') || '').trim().toLowerCase();
+          setStaffInviteEmail(em || '');
+          viewRef.current = 'barber_login';
+          setView('barber_login');
+        } else if (barberId) {
           setTenant({ id: barberId, name: '' });
           viewRef.current = 'client';
           setView('client');
@@ -282,8 +302,31 @@ function App() {
         return;
       }
 
-      // If user explicitly navigated to /para-negocios, respect that view
-      if (isCurrentReservedRoute || viewRef.current === 'business_landing') {
+      // 0b. Direct Staff Invite Link (?staff_invite=1&email=...)
+      const liveParams = new URLSearchParams(window.location.search);
+      const isStaffInviteUrl = liveParams.get('staff_invite') === '1';
+      const invitedEmailFromUrl = (liveParams.get('email') || '').trim().toLowerCase();
+      if (isStaffInviteUrl) {
+        if (invitedEmailFromUrl && userEmail && invitedEmailFromUrl !== userEmail) {
+          // Signed in with a different account (e.g. owner testing the invite link) — show switch prompt
+          setStaffInviteEmail(invitedEmailFromUrl);
+          viewRef.current = 'barber_login';
+          setView('barber_login');
+          setLoading(false);
+          return;
+        }
+        // Matching account or generic staff invite: clean URL and proceed straight into membership sync
+        setStaffInviteEmail(null);
+        window.history.replaceState({}, '', '/');
+      }
+
+      // If user explicitly navigated to /para-negocios (and is NOT actively signing in via barber_login), respect that view
+      if (
+        (isCurrentReservedRoute || viewRef.current === 'business_landing') &&
+        viewRef.current !== 'barber_login' &&
+        viewRef.current !== 'barber' &&
+        event !== 'SIGNED_IN'
+      ) {
         const nextView = isCurrentSetupRoute ? 'guided_setup' : 'business_landing';
         viewRef.current = nextView;
         setView(nextView);
@@ -363,10 +406,10 @@ function App() {
           ['owner', 'barber', 'staff', 'receptionist'].includes(resolvedRole);
 
         if (hasBusinessRole) {
-          if (userData?.tenant_id && !currentPath) {
+          if (userData?.tenant_id && (!currentPath || isCurrentReservedRoute)) {
             setTenant({ id: userData.tenant_id, name: userData.tenant_name || '' });
           }
-          if (!currentPath) {
+          if (!currentPath || isCurrentReservedRoute) {
             localStorage.setItem('myturn_last_view', 'barber');
             handleSetView('barber');
           }
@@ -533,7 +576,19 @@ function App() {
       case 'barber_login':
         return (
           <BarberAuth
-            onSuccess={() => handleSetView('barber')}
+            staffInviteEmail={staffInviteEmail}
+            currentSignedInEmail={user?.email || null}
+            onSwitchAccount={async () => {
+              await supabase.auth.signOut();
+              setUser(null);
+            }}
+            onSuccess={() => {
+              setStaffInviteEmail(null);
+              if (typeof window !== 'undefined' && window.location.search.includes('staff_invite')) {
+                window.history.replaceState({}, '', '/');
+              }
+              handleSetView('barber');
+            }}
             onStartGuidedSetup={() => openGuidedSetup()}
           />
         );

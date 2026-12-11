@@ -143,7 +143,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const [futureAppointments, setFutureAppointments] = useState<any[]>([]);
   const [isGlobalPaused, setIsGlobalPaused] = useState(false);
   const [queueItems, setQueueItems] = useState<any[]>([]);
-  const [businessStaff, setBusinessStaff] = useState<{ id: string; name: string; role: string; imageUrl?: string }[]>([]);
+  const [businessStaff, setBusinessStaff] = useState<{ id: string; name: string; role: string; imageUrl?: string; isActive: boolean }[]>([]);
   const [selectedQueueStaffId, setSelectedQueueStaffId] = useState<string>('all');
   const [notFound, setNotFound] = useState(false);
   const [isLinking, setIsLinking] = useState(false);
@@ -535,7 +535,10 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             el.setAttribute('content', content);
           };
 
-          const businessLogo = tenant.logo || tenant.logo_url || '';
+          const rawBusinessLogo = tenant.logo_url || tenant.logo || tenant.cover_url || '/logo-minurno-5.png';
+          const businessLogo = rawBusinessLogo.startsWith('/')
+            ? `${window.location.origin}${rawBusinessLogo}`
+            : rawBusinessLogo;
           const businessSlogan = tenant.slogan || `Reserva tu turno en ${tenant.name}`;
           
           document.title = `${tenant.name} | Mi Turno`;
@@ -599,13 +602,15 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         .eq('tenant_id', dbBusiness.id);
 
       const activePros = (staffRows || [])
-        .filter((s: any) => s.access_role !== 'receptionist' && s.is_active !== false)
+        .filter((s: any) => s.access_role !== 'receptionist')
         .map((s: any) => ({
           id: s.id,
           name: s.name,
           role: s.role || 'Profesional',
-          imageUrl: s.image_url || undefined
-        }));
+          imageUrl: s.image_url || undefined,
+          isActive: s.is_active !== false
+        }))
+        .sort((a: any, b: any) => Number(b.isActive) - Number(a.isActive));
       setBusinessStaff(activePros);
 
       if (appts) {
@@ -724,11 +729,19 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
       filter: `tenant_id=eq.${dbBusiness.id}` 
     }, fetchChatMessages).subscribe();
 
+    const staffChan = supabase.channel('realtime:client_staff').on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'staff_members',
+      filter: `tenant_id=eq.${dbBusiness.id}`
+    }, fetchQueue).subscribe();
+
     return () => { 
       supabase.removeChannel(chan); 
       supabase.removeChannel(tenantChan);
       supabase.removeChannel(reviewChan);
       supabase.removeChannel(chatChan);
+      supabase.removeChannel(staffChan);
     };
   }, [dbBusiness?.id, fetchChatMessages]);
 
@@ -1885,6 +1898,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             {businessStaff.map((pro) => {
               const proCount = queueItems.filter((q) => q.staff_id === pro.id).length;
               const isSelected = selectedQueueStaffId === pro.id;
+              const isProActive = pro.isActive !== false;
               return (
                 <button
                   key={pro.id}
@@ -1896,6 +1910,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                     border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border)',
                     background: isSelected ? 'rgba(245,158,11,0.16)' : 'var(--surface-hover)',
                     color: isSelected ? 'var(--primary)' : 'var(--text)',
+                    opacity: isProActive ? 1 : 0.6,
                     fontSize: '0.75rem',
                     fontWeight: 800,
                     whiteSpace: 'nowrap',
@@ -1909,7 +1924,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   {pro.imageUrl ? (
                     <img src={pro.imageUrl} alt={pro.name} style={{ width: '20px', height: '20px', borderRadius: '50%', objectFit: 'cover' }} />
                   ) : (
-                    <span style={{ width: '20px', height: '20px', borderRadius: '50%', background: 'var(--primary)', color: '#000', fontSize: '0.65rem', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ width: '20px', height: '20px', borderRadius: '50%', background: isProActive ? 'var(--primary)' : '#52525b', color: '#000', fontSize: '0.65rem', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                       {pro.name.charAt(0).toUpperCase()}
                     </span>
                   )}
@@ -1920,11 +1935,21 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                       fontWeight: 900,
                       padding: '0.08rem 0.4rem',
                       borderRadius: '999px',
-                      background: proCount === 0 ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.08)',
-                      color: proCount === 0 ? '#34d399' : isSelected ? 'var(--primary)' : 'var(--text-muted)'
+                      background: !isProActive
+                        ? 'rgba(239,68,68,0.16)'
+                        : proCount === 0
+                        ? 'rgba(16,185,129,0.18)'
+                        : 'rgba(255,255,255,0.08)',
+                      color: !isProActive
+                        ? '#f87171'
+                        : proCount === 0
+                        ? '#34d399'
+                        : isSelected
+                        ? 'var(--primary)'
+                        : 'var(--text-muted)'
                     }}
                   >
-                    {proCount === 0 ? 'Libre' : proCount}
+                    {!isProActive ? 'No disp.' : proCount === 0 ? '● Libre' : proCount}
                   </span>
                 </button>
               );
@@ -1932,19 +1957,237 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           </div>
         )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           {(() => {
+            if (businessStaff.length > 1 && selectedQueueStaffId === 'all') {
+              const unassignedItems = queueItems.filter((q) => !q.staff_id);
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                  {businessStaff.map((pro) => {
+                    const proItems = queueItems.filter((q) => q.staff_id === pro.id);
+                    const isAttendingNow = proItems.some((q) => q.active);
+                    const isProActive = pro.isActive !== false;
+                    return (
+                      <div
+                        key={pro.id}
+                        style={{
+                          borderRadius: '16px',
+                          background: !isProActive ? 'rgba(239,68,68,0.03)' : 'rgba(255,255,255,0.02)',
+                          border: !isProActive
+                            ? '1px dashed rgba(239,68,68,0.35)'
+                            : isAttendingNow
+                            ? '1px solid rgba(245,158,11,0.38)'
+                            : proItems.length === 0
+                            ? '1px solid rgba(16,185,129,0.38)'
+                            : '1px solid var(--border)',
+                          opacity: isProActive ? 1 : 0.7,
+                          padding: '0.8rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.6rem'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+                            {pro.imageUrl ? (
+                              <img
+                                src={pro.imageUrl}
+                                alt={pro.name}
+                                style={{ width: '32px', height: '32px', borderRadius: '50%', objectFit: 'cover', border: `1.5px solid ${isProActive ? 'var(--primary)' : '#71717a'}`, flexShrink: 0 }}
+                              />
+                            ) : (
+                              <span
+                                style={{
+                                  width: '32px',
+                                  height: '32px',
+                                  borderRadius: '50%',
+                                  background: isProActive ? 'var(--primary)' : '#52525b',
+                                  color: '#000',
+                                  fontSize: '0.78rem',
+                                  fontWeight: 900,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0
+                                }}
+                              >
+                                {pro.name.charAt(0).toUpperCase()}
+                              </span>
+                            )}
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {pro.name}
+                              </div>
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                {pro.role}
+                              </div>
+                            </div>
+                          </div>
+
+                          <span
+                            style={{
+                              fontSize: '0.66rem',
+                              fontWeight: 800,
+                              padding: '0.18rem 0.55rem',
+                              borderRadius: '999px',
+                              whiteSpace: 'nowrap',
+                              background: !isProActive
+                                ? 'rgba(239,68,68,0.14)'
+                                : isAttendingNow
+                                ? 'rgba(245,158,11,0.16)'
+                                : proItems.length === 0
+                                ? 'rgba(16,185,129,0.18)'
+                                : 'rgba(245,158,11,0.14)',
+                              color: !isProActive
+                                ? '#f87171'
+                                : isAttendingNow
+                                ? 'var(--primary)'
+                                : proItems.length === 0
+                                ? '#34d399'
+                                : 'var(--primary)'
+                            }}
+                          >
+                            {!isProActive
+                              ? '⛔ No disponible'
+                              : isAttendingNow
+                              ? `● Atendiendo (${proItems.length})`
+                              : proItems.length === 0
+                              ? '● Libre ahora'
+                              : `${proItems.length} en fila`}
+                          </span>
+                        </div>
+
+                        {proItems.length === 0 ? (
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', padding: '0.25rem 0.2rem' }}>
+                            <span style={{ fontSize: '0.75rem', color: !isProActive ? '#f87171' : '#34d399', fontWeight: 700 }}>
+                              {!isProActive
+                                ? 'No disponible en este momento.'
+                                : 'Disponible y libre ahora — sin clientes en espera.'}
+                            </span>
+                            {isProActive && business.bookingMode !== 'manual' && (
+                              <button
+                                type="button"
+                                onClick={() => setShowBooking(true)}
+                                style={{
+                                  padding: '0.32rem 0.7rem',
+                                  borderRadius: '999px',
+                                  border: '1px solid rgba(16,185,129,0.45)',
+                                  background: 'rgba(16,185,129,0.14)',
+                                  color: '#34d399',
+                                  fontSize: '0.7rem',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                Agendar ahora →
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                            {proItems.map((item, idx) => (
+                              <QueueItem
+                                key={item.id || item.pos}
+                                item={item}
+                                isGlobalPaused={isGlobalPaused}
+                                displayPos={idx + 1}
+                                showStaffBadge={false}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {unassignedItems.length > 0 && (
+                    <div
+                      style={{
+                        borderRadius: '16px',
+                        background: 'rgba(255,255,255,0.02)',
+                        border: '1px dashed var(--border)',
+                        padding: '0.8rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.5rem'
+                      }}
+                    >
+                      <div style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--text-muted)' }}>
+                        Por asignar / Primer profesional disponible ({unassignedItems.length})
+                      </div>
+                      {unassignedItems.map((item, idx) => (
+                        <QueueItem
+                          key={item.id || item.pos}
+                          item={item}
+                          isGlobalPaused={isGlobalPaused}
+                          displayPos={idx + 1}
+                          showStaffBadge={false}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
             const visibleQueue =
               selectedQueueStaffId === 'all' || businessStaff.length <= 1
                 ? queueItems
                 : queueItems.filter((q) => !q.staff_id || q.staff_id === selectedQueueStaffId);
 
             if (visibleQueue.length === 0) {
+              const focusPro =
+                selectedQueueStaffId !== 'all'
+                  ? businessStaff.find((p) => p.id === selectedQueueStaffId)
+                  : businessStaff.length === 1
+                  ? businessStaff[0]
+                  : null;
+              const isFocusActive = focusPro ? focusPro.isActive !== false : true;
               return (
-                <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                  {selectedQueueStaffId === 'all'
-                    ? 'La fila está vacía en este momento.'
-                    : 'Este profesional está libre en este momento.'}
+                <div
+                  style={{
+                    textAlign: 'center',
+                    padding: '1.5rem 1.25rem',
+                    borderRadius: '16px',
+                    border: isFocusActive ? '1px solid rgba(16,185,129,0.3)' : '1px dashed rgba(239,68,68,0.35)',
+                    background: isFocusActive ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.04)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '0.55rem'
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 900,
+                      padding: '0.22rem 0.7rem',
+                      borderRadius: '999px',
+                      background: isFocusActive ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.16)',
+                      color: isFocusActive ? '#34d399' : '#f87171',
+                    }}
+                  >
+                    {isFocusActive ? '● Libre ahora' : '⛔ No disponible'}
+                  </span>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--text)', fontWeight: 700 }}>
+                    {focusPro
+                      ? isFocusActive
+                        ? `${focusPro.name} está libre y disponible en este momento.`
+                        : `${focusPro.name} no está disponible en este momento.`
+                      : 'Sin fila de espera — disponible ahora.'}
+                  </div>
+                  {isFocusActive && business.bookingMode !== 'manual' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowBooking(true)}
+                      className="btn btn-primary"
+                      style={{ marginTop: '0.25rem', padding: '0.5rem 1.1rem', fontSize: '0.8rem', fontWeight: 800 }}
+                    >
+                      Agendar ahora
+                    </button>
+                  )}
                 </div>
               );
             }
@@ -1954,7 +2197,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                 item={item}
                 isGlobalPaused={isGlobalPaused}
                 displayPos={idx + 1}
-                showStaffBadge={businessStaff.length > 1 && selectedQueueStaffId === 'all'}
+                showStaffBadge={false}
               />
             ));
           })()}
