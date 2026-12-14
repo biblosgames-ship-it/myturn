@@ -6,6 +6,12 @@ import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import { subscribeDeviceToPush } from '../lib/pushNotifications';
 import { parseCoordsFromMapUrl } from '../lib/geoUtils';
 import {
+  TimeFormat,
+  formatTimeDisplay,
+  resolveTimeFormat,
+  splitHoursRange,
+} from '../lib/scheduleUtils';
+import {
   ACCEPTED_ORDER_FILE_ACCEPT,
   OrderFileAttachment,
   OrderLocationPin,
@@ -157,9 +163,10 @@ export const BookingFlow: React.FC<{
     
     if (!daySched || !daySched.isOpen || !daySched.hours) return [];
 
-    const [startHStr, endHStr] = daySched.hours.split('-').map((s: string) => s.trim());
+    const { start: startHStr, end: endHStr } = splitHoursRange(daySched.hours);
     const [startH, startM] = startHStr.split(':').map(Number);
     const [endH, endM] = endHStr.split(':').map(Number);
+    if (Number.isNaN(startH) || Number.isNaN(startM) || Number.isNaN(endH) || Number.isNaN(endM)) return [];
 
     const slots = [];
     let currentTotalMinutes = startH * 60 + startM;
@@ -395,13 +402,11 @@ export const BookingFlow: React.FC<{
     prefillUser();
   }, []);
 
-  const formatDisplayTime12h = (rawTime?: string | null) => {
-    if (!rawTime || !rawTime.includes(':')) return rawTime || '';
-    const [hh, mm] = rawTime.split(':').map(Number);
-    if (isNaN(hh) || isNaN(mm)) return rawTime;
-    const suffix = hh >= 12 ? 'p. m.' : 'a. m.';
-    const h12 = hh % 12 === 0 ? 12 : hh % 12;
-    return `${h12}:${String(mm).padStart(2, '0')} ${suffix}`;
+  const timeFormat: TimeFormat = resolveTimeFormat(lunchBreak);
+
+  const formatSlotTime = (rawTime?: string | null) => {
+    if (!rawTime) return '';
+    return formatTimeDisplay(rawTime, timeFormat);
   };
 
   const handleConfirm = async () => {
@@ -537,7 +542,7 @@ export const BookingFlow: React.FC<{
 
           if (filledTextLines.length > 0 || allUploadedFiles.length > 0 || allSharedLocations.length > 0) {
             const chatParts: string[] = [
-              `📋 Nuevo pedido: ${selectedService.name} (${selectedDate} ${selectedTime})`,
+              `📋 Nuevo pedido: ${selectedService.name} (${selectedDate} ${formatSlotTime(selectedTime)})`,
               ...filledTextLines,
               ...allSharedLocations.map((loc) => encodeChatLocationToken(loc)),
               ...allUploadedFiles.map((att) => encodeChatFileToken(att)),
@@ -925,47 +930,75 @@ export const BookingFlow: React.FC<{
                 </div>
               </div>
 
-              {/* Time Slots */}
+              {/* Time Slots separated by Morning (AM) & Afternoon/Evening (PM) */}
               <div>
-                <p style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.75rem', textTransform: 'uppercase' }}>Horarios disponibles</p>
-                <div style={{ display: 'grid', gridTemplateColumns: timeSlots.length > 0 ? 'repeat(4, 1fr)' : '1fr', gap: '0.5rem' }}>
-                  {timeSlots.length === 0 && currentDayCutoff ? (
-                    <div className="animate-scale-in" style={{ 
-                      padding: '1.5rem', 
-                      background: 'rgba(239,68,68,0.05)', 
-                      borderRadius: 'var(--radius-md)', 
-                      border: '1px solid rgba(239,68,68,0.2)',
-                      textAlign: 'center'
-                    }}>
-                      <div style={{ color: '#ef4444', marginBottom: '0.75rem' }}>
-                        <Clock size={32} style={{ margin: '0 auto' }} />
-                      </div>
-                      <p style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--text)', marginBottom: '0.4rem' }}>
-                        ¡Límite de Agenda Alcanzado!
-                      </p>
-                      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: '1.4' }}>
-                        Lo sentimos, el horario máximo para agendar hoy finalizó a las <span style={{ fontWeight: 800, color: 'var(--text)' }}>{currentDayCutoff}</span>. 
-                        <br /><br />
-                        Te invitamos a seleccionar el <strong style={{ color: 'var(--primary)' }}>día de mañana</strong> para ver nuevos turnos disponibles.
-                      </p>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', gap: '0.5rem' }}>
+                  <p style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', margin: 0, textTransform: 'uppercase' }}>
+                    Horarios disponibles
+                  </p>
+                  <span style={{
+                    fontSize: '0.66rem',
+                    fontWeight: 800,
+                    padding: '0.18rem 0.5rem',
+                    borderRadius: '999px',
+                    background: 'rgba(255,255,255,0.06)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text-muted)',
+                  }}>
+                    {timeFormat === '12h' ? 'Formato 12h (AM / PM)' : 'Formato 24h'}
+                  </span>
+                </div>
+
+                {timeSlots.length === 0 && currentDayCutoff ? (
+                  <div className="animate-scale-in" style={{ 
+                    padding: '1.5rem', 
+                    background: 'rgba(239,68,68,0.05)', 
+                    borderRadius: 'var(--radius-md)', 
+                    border: '1px solid rgba(239,68,68,0.2)',
+                    textAlign: 'center'
+                  }}>
+                    <div style={{ color: '#ef4444', marginBottom: '0.75rem' }}>
+                      <Clock size={32} style={{ margin: '0 auto' }} />
                     </div>
-                  ) : timeSlots.map((t: string) => {
-                    // Availability Check based on duration overlap
+                    <p style={{ fontSize: '0.9rem', fontWeight: 800, color: 'var(--text)', marginBottom: '0.4rem' }}>
+                      ¡Límite de Agenda Alcanzado!
+                    </p>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: '1.4' }}>
+                      Lo sentimos, el horario máximo para agendar hoy finalizó a las <span style={{ fontWeight: 800, color: 'var(--text)' }}>{formatSlotTime(currentDayCutoff)}</span>. 
+                      <br /><br />
+                      Te invitamos a seleccionar el <strong style={{ color: 'var(--primary)' }}>día de mañana</strong> para ver nuevos turnos disponibles.
+                    </p>
+                  </div>
+                ) : timeSlots.length === 0 ? (
+                  <div style={{
+                    padding: '1.25rem',
+                    background: 'rgba(255,255,255,0.03)',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--border)',
+                    textAlign: 'center',
+                    fontSize: '0.82rem',
+                    color: 'var(--text-muted)'
+                  }}>
+                    No hay horarios disponibles para este día. Prueba seleccionando otra fecha arriba.
+                  </div>
+                ) : (() => {
+                  const morningSlots = timeSlots.filter((t: string) => Number(t.split(':')[0]) < 12);
+                  const afternoonSlots = timeSlots.filter((t: string) => Number(t.split(':')[0]) >= 12);
+
+                  const renderSlotButton = (t: string, period: 'AM' | 'PM') => {
                     const [slotH, slotM] = t.split(':').map(Number);
                     const slotStartMin = slotH * 60 + slotM;
                     const slotEndMin = slotStartMin + (selectedService?.duration || 30);
-                    
+
                     const overlappingApps = dayAppointments.filter(apt => {
                       const aptDate = new Date(apt.date_time);
                       const aptStartMin = aptDate.getHours() * 60 + aptDate.getMinutes();
                       const aptDuration = apt.services?.duration_minutes || 30;
                       const aptEndMin = aptStartMin + aptDuration;
 
-                      // Professional match
                       const proMatch = selectedPro?.id === 'any' || !apt.staff_id || apt.staff_id === selectedPro?.id;
                       if (!proMatch) return false;
 
-                      // Time Overlap: A starts before B ends AND B starts before A ends
                       return aptStartMin < slotEndMin && aptEndMin > slotStartMin;
                     });
 
@@ -974,8 +1007,7 @@ export const BookingFlow: React.FC<{
                     const activeProsCount = Math.max(1, dbStaff.filter(p => p.id !== 'any' && p.isActive !== false).length);
                     const maxCapacity = selectedPro?.id === 'any' ? baseCapacity * activeProsCount : baseCapacity;
                     const isFull = currentCount >= maxCapacity;
-                    
-                    // NEW: check if time is in the past for today
+
                     const isPast = selectedDate === getTodayStr() && (() => {
                       const now = new Date();
                       const slotTime = new Date();
@@ -985,7 +1017,6 @@ export const BookingFlow: React.FC<{
 
                     const isDisabled = isFull || isPast;
 
-                    // Station capacity check: if service requires a station, check it too
                     let stationFull = false;
                     const svcStationId = selectedService?.station_id;
                     if (svcStationId && stationsMap[svcStationId] !== undefined) {
@@ -1002,34 +1033,169 @@ export const BookingFlow: React.FC<{
                     }
 
                     const finalDisabled = isDisabled || stationFull;
+                    const isSelected = selectedTime === t;
+                    const isMorning = period === 'AM';
+                    const mainDigits = timeFormat === '12h'
+                      ? `${slotH % 12 === 0 ? 12 : slotH % 12}:${String(slotM).padStart(2, '0')}`
+                      : t;
 
                     return (
-                      <button 
+                      <button
                         key={t}
+                        type="button"
                         onClick={() => { if (!finalDisabled && !isTransitioning) { setSelectedTime(t); handleStepChange(4); } }}
                         disabled={finalDisabled}
-                        style={{ 
-                          padding: '0.5rem', 
-                          background: selectedTime === t ? 'var(--primary)' : finalDisabled ? 'var(--surface-hover)' : 'var(--background)',
-                          color: selectedTime === t ? 'var(--background-alt)' : finalDisabled ? 'var(--text-muted)' : 'var(--text)',
-                          border: '1px solid var(--border)',
-                          borderRadius: 'var(--radius-sm)',
-                          fontWeight: 600,
-                          fontSize: '0.875rem',
+                        style={{
+                          padding: '0.55rem 0.35rem',
+                          background: isSelected
+                            ? 'var(--primary)'
+                            : finalDisabled
+                            ? 'rgba(255,255,255,0.03)'
+                            : isMorning
+                            ? 'rgba(251,191,36,0.09)'
+                            : 'rgba(99,102,241,0.11)',
+                          color: isSelected
+                            ? 'var(--background-alt)'
+                            : finalDisabled
+                            ? 'var(--text-muted)'
+                            : 'var(--text)',
+                          border: isSelected
+                            ? '1.5px solid var(--primary)'
+                            : finalDisabled
+                            ? '1px solid rgba(255,255,255,0.08)'
+                            : isMorning
+                            ? '1px solid rgba(251,191,36,0.34)'
+                            : '1px solid rgba(129,140,248,0.36)',
+                          borderRadius: '10px',
+                          fontWeight: 700,
+                          fontSize: '0.88rem',
                           cursor: finalDisabled ? 'not-allowed' : 'pointer',
-                          opacity: finalDisabled ? 0.5 : 1
+                          opacity: finalDisabled ? 0.42 : 1,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '0.15rem',
+                          transition: 'all 0.15s ease',
                         }}
                       >
-                        {t}
+                        <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.24rem', lineHeight: 1.1 }}>
+                          <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>{mainDigits}</span>
+                          <span style={{
+                            fontSize: '0.62rem',
+                            fontWeight: 900,
+                            letterSpacing: '0.03em',
+                            padding: '0.08rem 0.28rem',
+                            borderRadius: '5px',
+                            background: isSelected
+                              ? 'rgba(0,0,0,0.22)'
+                              : finalDisabled
+                              ? 'rgba(255,255,255,0.06)'
+                              : isMorning
+                              ? 'rgba(251,191,36,0.22)'
+                              : 'rgba(129,140,248,0.24)',
+                            color: isSelected
+                              ? 'var(--background-alt)'
+                              : finalDisabled
+                              ? 'var(--text-muted)'
+                              : isMorning
+                              ? '#fbbf24'
+                              : '#a5b4fc',
+                          }}>
+                            {period}
+                          </span>
+                        </span>
                         {maxCapacity > 1 && (
-                          <div style={{ fontSize: '0.6rem', marginTop: '0.1rem', opacity: 0.8 }}>
+                          <div style={{ fontSize: '0.6rem', opacity: 0.85, fontWeight: 600 }}>
                             {isFull || stationFull ? 'Lleno' : `${maxCapacity - currentCount} cupos`}
                           </div>
                         )}
                       </button>
                     );
-                  })}
-                </div>
+                  };
+
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                      {morningSlots.length > 0 && (
+                        <div style={{
+                          padding: '0.8rem',
+                          borderRadius: '14px',
+                          background: 'linear-gradient(135deg, rgba(251,191,36,0.08) 0%, rgba(245,158,11,0.03) 100%)',
+                          border: '1px solid rgba(251,191,36,0.28)',
+                        }}>
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            marginBottom: '0.65rem',
+                            gap: '0.5rem',
+                          }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                              <span style={{ fontSize: '1rem', lineHeight: 1 }}>☀️</span>
+                              <span style={{ fontSize: '0.82rem', fontWeight: 900, color: '#fde68a', letterSpacing: '0.02em' }}>
+                                Mañana
+                              </span>
+                            </div>
+                            <span style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 900,
+                              padding: '0.16rem 0.55rem',
+                              borderRadius: '999px',
+                              background: 'rgba(251,191,36,0.2)',
+                              color: '#fbbf24',
+                              border: '1px solid rgba(251,191,36,0.45)',
+                              letterSpacing: '0.06em',
+                            }}>
+                              AM
+                            </span>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.45rem' }}>
+                            {morningSlots.map((t: string) => renderSlotButton(t, 'AM'))}
+                          </div>
+                        </div>
+                      )}
+
+                      {afternoonSlots.length > 0 && (
+                        <div style={{
+                          padding: '0.8rem',
+                          borderRadius: '14px',
+                          background: 'linear-gradient(135deg, rgba(99,102,241,0.11) 0%, rgba(139,92,246,0.04) 100%)',
+                          border: '1px solid rgba(129,140,248,0.32)',
+                        }}>
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            marginBottom: '0.65rem',
+                            gap: '0.5rem',
+                          }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                              <span style={{ fontSize: '1rem', lineHeight: 1 }}>🌆</span>
+                              <span style={{ fontSize: '0.82rem', fontWeight: 900, color: '#c7d2fe', letterSpacing: '0.02em' }}>
+                                Tarde / Noche
+                              </span>
+                            </div>
+                            <span style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 900,
+                              padding: '0.16rem 0.55rem',
+                              borderRadius: '999px',
+                              background: 'rgba(99,102,241,0.24)',
+                              color: '#a5b4fc',
+                              border: '1px solid rgba(129,140,248,0.48)',
+                              letterSpacing: '0.06em',
+                            }}>
+                              PM
+                            </span>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.45rem' }}>
+                            {afternoonSlots.map((t: string) => renderSlotButton(t, 'PM'))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -1037,7 +1203,7 @@ export const BookingFlow: React.FC<{
           {step === 4 && selectedService && selectedPro && selectedTime && (
             <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
               <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', margin: '0 0 0.25rem', lineHeight: 1.45 }}>
-                Tu cita elegida es a las <strong style={{ color: 'var(--text)' }}>{formatDisplayTime12h(selectedTime)}</strong>. ¿Qué prefieres si el profesional termina antes?
+                Tu cita elegida es a las <strong style={{ color: 'var(--text)' }}>{formatSlotTime(selectedTime)}</strong>. ¿Qué prefieres si el profesional termina antes?
               </p>
 
               {/* Option 1: Flexible / Adjust if slot frees up */}
@@ -1162,7 +1328,7 @@ export const BookingFlow: React.FC<{
                     </span>
                   </div>
                   <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.4 }}>
-                    Mantener mi turno fijo a las {formatDisplayTime12h(selectedTime)} aunque el profesional termine antes.
+                    Mantener mi turno fijo a las {formatSlotTime(selectedTime)} aunque el profesional termine antes.
                   </p>
                 </div>
                 <ChevronRight size={18} color="var(--text-muted)" style={{ flexShrink: 0 }} />
@@ -1208,7 +1374,7 @@ export const BookingFlow: React.FC<{
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Hora</span>
-                  <span style={{ fontWeight: 600 }}>{formatDisplayTime12h(selectedTime)}</span>
+                  <span style={{ fontWeight: 600 }}>{formatSlotTime(selectedTime)}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '0.5rem', borderTop: '1px solid var(--border)' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Modalidad</span>
@@ -1531,7 +1697,7 @@ export const BookingFlow: React.FC<{
                         return new Date(y, m - 1, d).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }).toUpperCase();
                       })()}
                     </p>
-                    <p style={{ fontSize: '1.25rem', color: 'var(--primary)', fontWeight: 800, marginTop: '0.25rem', marginBottom: 0 }}>{selectedTime}</p>
+                    <p style={{ fontSize: '1.25rem', color: 'var(--primary)', fontWeight: 800, marginTop: '0.25rem', marginBottom: 0 }}>{formatSlotTime(selectedTime)}</p>
                   </>
                 )}
               </div>

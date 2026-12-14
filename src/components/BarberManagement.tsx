@@ -15,6 +15,8 @@ import { BUSINESS_NICHE_PRESETS, getPresetById, resolveNichePresetFromTenant } f
 import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 import { findTitularStaffId } from '../lib/staffOrderUtils';
+import { TimeFormat, formatTimeDisplay, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
+import { TimeInputPicker } from './TimeInputPicker';
 import {
   ACCOUNT_TYPE_OPTIONS,
   BankAccount,
@@ -135,11 +137,12 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
     { day: 'Sábado', isOpen: false, hours: '09:00 - 14:00' },
     { day: 'Domingo', isOpen: false, hours: '09:00 - 14:00' },
   ]);
-  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[] }>({
+  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[]; timeFormat: TimeFormat }>({
     start: '13:00',
     end: '14:00',
     enabled: true,
     days: [...WEEKDAYS_ONLY],
+    timeFormat: '12h',
   });
   const [brand, setBrand] = useState({
     name: '',
@@ -269,6 +272,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
             end: lb.end || '14:00',
             enabled: Boolean(lb.enabled ?? lb.isOpen),
             days: loadedDays,
+            timeFormat: resolveTimeFormat(lb),
           });
         }
         setBankAccounts(resolveBankAccounts(tenantId, (tenant as any).bank_accounts));
@@ -2150,66 +2154,151 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
         ) : activeTab === 'schedule' ? (
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            <h3 style={{ fontSize: '1.125rem', fontWeight: 700 }}>Disponibilidad Semanal</h3>
+            {/* Time Format Selector: 12h AM/PM vs 24h */}
+            <div style={{
+              padding: '1rem',
+              borderRadius: 'var(--radius-md)',
+              background: 'rgba(245,158,11,0.05)',
+              border: '1px solid rgba(245,158,11,0.3)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.7rem'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Clock size={18} color="var(--primary)" />
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>Formato de Hora del Negocio</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                    Elige cómo verás los horarios aquí y cómo los verán tus clientes al agendar citas.
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setLunchBreak({ ...lunchBreak, timeFormat: '12h' })}
+                  style={{
+                    padding: '0.7rem 0.75rem',
+                    borderRadius: '10px',
+                    border: lunchBreak.timeFormat === '12h' ? '2px solid var(--primary)' : '1px solid var(--border)',
+                    background: lunchBreak.timeFormat === '12h' ? 'rgba(245,158,11,0.14)' : 'var(--background)',
+                    color: lunchBreak.timeFormat === '12h' ? 'var(--text)' : 'var(--text-muted)',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ fontWeight: 900, fontSize: '0.84rem', color: lunchBreak.timeFormat === '12h' ? 'var(--primary)' : 'var(--text)' }}>
+                    ☀️ 12 Horas (AM / PM)
+                  </div>
+                  <div style={{ fontSize: '0.7rem', marginTop: '0.15rem' }}>Ej: 9:00 AM – 7:00 PM</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLunchBreak({ ...lunchBreak, timeFormat: '24h' })}
+                  style={{
+                    padding: '0.7rem 0.75rem',
+                    borderRadius: '10px',
+                    border: lunchBreak.timeFormat === '24h' ? '2px solid var(--primary)' : '1px solid var(--border)',
+                    background: lunchBreak.timeFormat === '24h' ? 'rgba(245,158,11,0.14)' : 'var(--background)',
+                    color: lunchBreak.timeFormat === '24h' ? 'var(--text)' : 'var(--text-muted)',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ fontWeight: 900, fontSize: '0.84rem', color: lunchBreak.timeFormat === '24h' ? 'var(--primary)' : 'var(--text)' }}>
+                    🕒 24 Horas
+                  </div>
+                  <div style={{ fontSize: '0.7rem', marginTop: '0.15rem' }}>Ej: 09:00 – 19:00</div>
+                </button>
+              </div>
+            </div>
+
+            <h3 style={{ fontSize: '1.125rem', fontWeight: 700, margin: 0 }}>Disponibilidad Semanal</h3>
             
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {weeksSchedule.map((item, idx) => (
+              {weeksSchedule.map((item, idx) => {
+                const { start: openVal, end: closeVal } = splitHoursRange(item.hours);
+                return (
                 <div key={item.day} style={{ 
                   display: 'flex', 
-                  justifyContent: 'space-between', 
-                  alignItems: 'center', 
-                  padding: '0.75rem 1rem', 
+                  flexDirection: 'column',
+                  gap: '0.65rem',
+                  padding: '0.85rem 1rem', 
                   background: !item.isOpen ? 'rgba(239,68,68,0.05)' : 'var(--background)', 
                   borderRadius: 'var(--radius-sm)',
                   border: '1px solid var(--border)',
                   opacity: item.isOpen ? 1 : 0.8
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <input 
-                      type="checkbox" 
-                      checked={item.isOpen} 
-                      onChange={(e) => {
-                        const newSchedule = [...weeksSchedule];
-                        newSchedule[idx].isOpen = e.target.checked;
-                        setWeeksSchedule(newSchedule);
-                      }}
-                      style={{ cursor: 'pointer', width: '18px', height: '18px' }}
-                    />
-                    <span style={{ fontWeight: 600, width: '100px' }}>{item.day}</span>
-                  </div>
-                  
-                  {!item.isOpen ? (
-                    <span style={{ color: 'var(--accent)', fontSize: '0.875rem', fontWeight: 600 }}>Cerrado</span>
-                  ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}>
                       <input 
-                        type="text" 
-                        value={item.hours}
+                        type="checkbox" 
+                        checked={item.isOpen} 
                         onChange={(e) => {
                           const newSchedule = [...weeksSchedule];
-                          newSchedule[idx].hours = e.target.value;
+                          newSchedule[idx].isOpen = e.target.checked;
                           setWeeksSchedule(newSchedule);
                         }}
-                        style={{ background: 'var(--surface-hover)', border: 'none', padding: '0.2rem 0.5rem', borderRadius: '4px', textAlign: 'center', width: '100px', color: 'var(--text)', fontSize: '0.75rem' }}
+                        style={{ cursor: 'pointer', width: '18px', height: '18px', accentColor: 'var(--primary)' }}
                       />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
-                        <label style={{ fontSize: '0.6rem', color: 'var(--text-muted)', fontWeight: 700 }}>AGENDA HASTA</label>
-                        <input 
-                          type="time" 
-                          value={item.booking_end_time || ''}
-                          onChange={(e) => {
+                      <span style={{ fontWeight: 700 }}>{item.day}</span>
+                    </label>
+                    {!item.isOpen ? (
+                      <span style={{ color: 'var(--accent)', fontSize: '0.82rem', fontWeight: 700 }}>Cerrado</span>
+                    ) : (
+                      <span style={{ fontSize: '0.74rem', color: 'var(--primary)', fontWeight: 800 }}>
+                        {formatTimeDisplay(openVal, lunchBreak.timeFormat)} – {formatTimeDisplay(closeVal, lunchBreak.timeFormat)}
+                      </span>
+                    )}
+                  </div>
+                  
+                  {item.isOpen && (
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.65rem', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                        <label style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 700 }}>ABRE</label>
+                        <TimeInputPicker
+                          compact
+                          format={lunchBreak.timeFormat}
+                          value={openVal}
+                          onChange={(nextStart) => {
                             const newSchedule = [...weeksSchedule];
-                            newSchedule[idx].booking_end_time = e.target.value;
+                            newSchedule[idx].hours = `${nextStart} - ${closeVal}`;
                             setWeeksSchedule(newSchedule);
                           }}
-                          style={{ background: 'var(--surface-hover)', border: 'none', padding: '0.2rem 0.5rem', borderRadius: '4px', textAlign: 'center', width: '105px', color: 'var(--text)', fontSize: '0.85rem', fontWeight: 600 }}
                         />
                       </div>
-                      <button style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer' }}><Clock size={14} /></button>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                        <label style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 700 }}>CIERRA</label>
+                        <TimeInputPicker
+                          compact
+                          format={lunchBreak.timeFormat}
+                          value={closeVal}
+                          onChange={(nextEnd) => {
+                            const newSchedule = [...weeksSchedule];
+                            newSchedule[idx].hours = `${openVal} - ${nextEnd}`;
+                            setWeeksSchedule(newSchedule);
+                          }}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                        <label style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontWeight: 700 }}>AGENDA HASTA (OPC.)</label>
+                        <TimeInputPicker
+                          compact
+                          allowEmpty
+                          format={lunchBreak.timeFormat}
+                          value={item.booking_end_time || ''}
+                          onChange={(nextLimit) => {
+                            const newSchedule = [...weeksSchedule];
+                            newSchedule[idx].booking_end_time = nextLimit;
+                            setWeeksSchedule(newSchedule);
+                          }}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <div style={{ 
@@ -2230,29 +2319,27 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                   type="checkbox" 
                   checked={lunchBreak.enabled}
                   onChange={(e) => setLunchBreak({...lunchBreak, enabled: e.target.checked})}
-                  style={{ cursor: 'pointer' }}
+                  style={{ cursor: 'pointer', accentColor: 'var(--primary)' }}
                 />
               </div>
               
-              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>INICIO</label>
-                  <input 
-                    type="time" 
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.85rem' }}>
+                <div>
+                  <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>INICIO</label>
+                  <TimeInputPicker
+                    format={lunchBreak.timeFormat}
                     disabled={!lunchBreak.enabled}
                     value={lunchBreak.start}
-                    onChange={(e) => setLunchBreak({...lunchBreak, start: e.target.value})}
-                    style={{ width: '100%', padding: '0.5rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', background: 'var(--background)', color: 'var(--text)' }}
+                    onChange={(val) => setLunchBreak({ ...lunchBreak, start: val })}
                   />
                 </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.2rem' }}>FIN</label>
-                  <input 
-                    type="time" 
+                <div>
+                  <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>FIN</label>
+                  <TimeInputPicker
+                    format={lunchBreak.timeFormat}
                     disabled={!lunchBreak.enabled}
                     value={lunchBreak.end}
-                    onChange={(e) => setLunchBreak({...lunchBreak, end: e.target.value})}
-                    style={{ width: '100%', padding: '0.5rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', background: 'var(--background)', color: 'var(--text)' }}
+                    onChange={(val) => setLunchBreak({ ...lunchBreak, end: val })}
                   />
                 </div>
               </div>
@@ -2389,8 +2476,8 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                         : orderedActiveDays.length === 0
                           ? 'Ningún día marcado con descanso: todos los días laborables trabajan horario corrido.'
                           : isOnlyMonToFri
-                            ? `Bloqueo automático de ${lunchBreak.start} a ${lunchBreak.end} de Lunes a Viernes (Sábado y Domingo horario corrido).`
-                            : `Bloqueo automático de ${lunchBreak.start} a ${lunchBreak.end} en: ${orderedActiveDays.join(', ')}${continuousWeekend.length > 0 ? ` (${continuousWeekend.join(' y ')} horario corrido)` : ''}.`}
+                            ? `Bloqueo automático de ${formatTimeDisplay(lunchBreak.start, lunchBreak.timeFormat)} a ${formatTimeDisplay(lunchBreak.end, lunchBreak.timeFormat)} de Lunes a Viernes (Sábado y Domingo horario corrido).`
+                            : `Bloqueo automático de ${formatTimeDisplay(lunchBreak.start, lunchBreak.timeFormat)} a ${formatTimeDisplay(lunchBreak.end, lunchBreak.timeFormat)} en: ${orderedActiveDays.join(', ')}${continuousWeekend.length > 0 ? ` (${continuousWeekend.join(' y ')} horario corrido)` : ''}.`}
                     </p>
                   </>
                 );

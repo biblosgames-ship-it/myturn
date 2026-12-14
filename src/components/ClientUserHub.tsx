@@ -7,7 +7,7 @@ import { Html5QrcodeScanner } from 'html5-qrcode';
 import { BUSINESS_NICHE_PRESETS, resolveNichePresetFromTenant } from '../lib/businessPresets';
 import { NicheIcon } from './ui/NicheIcon';
 import { parseCoordsFromMapUrl, calculateDistanceKm, formatDistance, type GeoCoords } from '../lib/geoUtils';
-import { getBusinessHoursInfo } from '../lib/scheduleUtils';
+import { TimeFormat, getBusinessHoursInfo, resolveTimeFormat } from '../lib/scheduleUtils';
 import { DEFAULT_PLATFORM_TESTIMONIALS, type PlatformTestimonial } from '../lib/defaultTestimonials';
 import { AnimatedPhoneShowcase } from './AnimatedPhoneShowcase';
 
@@ -36,6 +36,7 @@ interface SavedBusiness {
   isOpen?: boolean;
   isPaused?: boolean;
   schedule?: any[];
+  timeFormat?: TimeFormat;
   createdAt?: string;
 }
 
@@ -392,6 +393,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
               isOpen: t.is_open ?? true,
               isPaused: Boolean(t.is_paused),
               schedule: Array.isArray(t.schedule) ? t.schedule : [],
+              timeFormat: resolveTimeFormat(t.lunch_break),
               rating: Number(t.rating_value || 5.0),
               lastVisit: 'Guardado',
               category: t.category,
@@ -574,6 +576,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
                 isOpen: t.is_open ?? true,
                 isPaused: Boolean(t.is_paused),
                 schedule: Array.isArray(t.schedule) ? t.schedule : [],
+                timeFormat: resolveTimeFormat(t.lunch_break),
                 rating: Number(t.rating_value || 5.0),
                 lastVisit: 'Sugerido',
                 category: t.category,
@@ -711,7 +714,7 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
 
   const renderBusinessCard = (biz: SavedBusiness, options?: { showNewTag?: boolean; height?: string }) => {
     const accent = biz.brandColor || '#f59e0b';
-    const hoursInfo = getBusinessHoursInfo(biz.schedule, biz.isOpen, biz.isPaused);
+    const hoursInfo = getBusinessHoursInfo(biz.schedule, biz.isOpen, biz.isPaused, biz.timeFormat);
     return (
       <div
         onClick={() => onSelectBusiness(biz.id)}
@@ -1857,7 +1860,8 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
         const info = getBusinessHoursInfo(
           scheduleModalBusiness.schedule,
           scheduleModalBusiness.isOpen,
-          scheduleModalBusiness.isPaused
+          scheduleModalBusiness.isPaused,
+          scheduleModalBusiness.timeFormat
         );
         return (
           <div

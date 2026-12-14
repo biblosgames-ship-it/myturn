@@ -16,6 +16,8 @@ import { AnalyticChart } from './ui/AnalyticChart';
 import { PricingPlans } from './PricingPlans';
 import { BankAccountsSharePanel } from './BankAccountsSharePanel';
 import { ChatMessageContent } from './ChatMessageContent';
+import { TimeInputPicker } from './TimeInputPicker';
+import { TimeFormat, formatTimeDisplay, resolveTimeFormat } from '../lib/scheduleUtils';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import {
@@ -87,8 +89,9 @@ const AgendaCalendarView: React.FC<{
   onEdit: (apt: Appointment) => void, 
   onWhatsAppAlert?: (apt: Appointment) => void, 
   initialTargetDate?: string | null,
-  onScheduleNew?: (date?: string) => void 
-}> = ({ appointments, staff, onRemove, onEdit, onWhatsAppAlert, initialTargetDate, onScheduleNew }) => {
+  onScheduleNew?: (date?: string) => void,
+  timeFormat?: TimeFormat
+}> = ({ appointments, staff, onRemove, onEdit, onWhatsAppAlert, initialTargetDate, onScheduleNew, timeFormat = '12h' }) => {
   const [currentMonth, setCurrentMonth] = useState(initialTargetDate ? new Date(initialTargetDate + 'T00:00:00') : new Date());
   const [selectedDay, setSelectedDay] = useState<string | null>(initialTargetDate || getTodayStr());
 
@@ -236,8 +239,8 @@ const AgendaCalendarView: React.FC<{
                       </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                      <div style={{ fontWeight: 900, color: 'var(--primary)', fontSize: '1.125rem', background: 'rgba(245,158,11,0.1)', padding: '0.4rem 0.8rem', borderRadius: 'var(--radius-sm)' }}>
-                        {apt.time}
+                      <div style={{ fontWeight: 900, color: 'var(--primary)', fontSize: '1.05rem', background: 'rgba(245,158,11,0.1)', padding: '0.4rem 0.75rem', borderRadius: 'var(--radius-sm)', whiteSpace: 'nowrap' }}>
+                        {formatTimeDisplay(apt.time, timeFormat)}
                       </div>
                       <div style={{ display: 'flex', gap: '0.5rem' }}>
                         {onWhatsAppAlert && (
@@ -443,6 +446,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   const [isOpen, setIsOpen] = useState<boolean | null>(null);
   const [closingTime, setClosingTime] = useState('20:00');
   const [weeksSchedule, setWeeksSchedule] = useState<{day: string, isOpen: boolean, hours: string}[]>([]);
+  const [timeFormat, setTimeFormat] = useState<TimeFormat>('12h');
   const [showPricingModal, setShowPricingModal] = useState(false);
   const [lastAutoCloseDate, setLastAutoCloseDate] = useState<string | null>(null);
   const [unreadMessages, setUnreadMessages] = useState(0);
@@ -988,6 +992,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
           setIsPaused(tenant.is_paused ?? false);
           setClosingTime(tenant.closing_time || '20:00');
           if (tenant.schedule) setWeeksSchedule(tenant.schedule);
+          setTimeFormat(resolveTimeFormat((tenant as any).lunch_break));
           setLastAutoCloseDate(tenant.last_auto_close_date || null);
           setBusinessName(tenant.name);
           setLogoUrl(tenant.logo || tenant.logo_url || '');
@@ -1035,6 +1040,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             if (updated.is_paused !== undefined) setIsPaused(updated.is_paused);
             if (updated.closing_time) setClosingTime(updated.closing_time);
             if (updated.schedule) setWeeksSchedule(updated.schedule);
+            if (updated.lunch_break !== undefined) setTimeFormat(resolveTimeFormat(updated.lunch_break));
             if (updated.last_auto_close_date !== undefined) setLastAutoCloseDate(updated.last_auto_close_date);
             if (updated.name) setBusinessName(updated.name);
             if (updated.logo !== undefined || updated.logo_url !== undefined) setLogoUrl(updated.logo || updated.logo_url || '');
@@ -1580,52 +1586,86 @@ const getPlanCapabilities = (planName: string) => {
     }
   };
 
-  const moveUp = async (idx: number) => {
-    // Find the waiting appointments for the selected date sorted as displayed
-    const waitingToday = appointments.filter(a => a.date === selectedDate && a.status !== 'finished' && a.status !== 'cancelled');
-    if (idx <= 0) return; // already at top
-    const current = waitingToday[idx];
-    const prev = waitingToday[idx - 1];
-    if (!current || !prev || prev.status === 'attending') return; // can't swap past the person being attended
+  const reorderAppointment = async (
+    aptId: string,
+    direction: 'up' | 'down',
+    laneApts?: Appointment[]
+  ) => {
+    const sourceList = (laneApts && laneApts.length > 0
+      ? laneApts
+      : appointments.filter((a) => a.date === selectedDate)
+    ).filter((a) => a.status !== 'finished' && a.status !== 'cancelled');
 
-    // Fetch the raw state of waiting clients from the database to cascade times
+    const myIdx = sourceList.findIndex((a) => a.id === aptId);
+    const targetIdx = direction === 'up' ? myIdx - 1 : myIdx + 1;
+    if (myIdx < 0 || targetIdx < 0 || targetIdx >= sourceList.length) return;
+
+    const current = sourceList[myIdx];
+    const neighbor = sourceList[targetIdx];
+    if (!current || !neighbor) return;
+    if (current.status === 'attending' || neighbor.status === 'attending') return;
+
+    // Fetch raw waiting/arrived appointments in this lane from DB to cascade times cleanly
     const { data: allWaiting } = await supabase
       .from('appointments')
-      .select('id, date_time, service_id')
+      .select('id, date_time, service_id, status')
       .eq('tenant_id', tenantId)
-      .eq('status', 'waiting')
-      .in('id', waitingToday.map(a => a.id))
+      .in('status', ['waiting', 'arrived'])
+      .in('id', sourceList.map((a) => a.id))
       .order('date_time', { ascending: true });
-    
-    if (!allWaiting || allWaiting.length === 0) return;
+
+    if (!allWaiting || allWaiting.length < 2) return;
 
     const reordered = [...allWaiting];
-    const currIdx = reordered.findIndex(a => a.id === current.id);
-    const prevIdx = reordered.findIndex(a => a.id === prev.id);
-    if (currIdx === -1 || prevIdx === -1) return;
+    const currIdx = reordered.findIndex((a) => a.id === current.id);
+    const otherIdx = reordered.findIndex((a) => a.id === neighbor.id);
+    if (currIdx === -1 || otherIdx === -1) return;
 
-    // The new base time will be the original time of the slot we are moving INTO (prevIdx).
-    let baseTime = new Date(allWaiting[prevIdx].date_time);
+    const startIdx = Math.min(currIdx, otherIdx);
+    let baseTime = new Date(allWaiting[startIdx].date_time);
 
     // Swap positions
     const temp = reordered[currIdx];
-    reordered[currIdx] = reordered[prevIdx];
-    reordered[prevIdx] = temp;
+    reordered[currIdx] = reordered[otherIdx];
+    reordered[otherIdx] = temp;
 
-    // Apply cascade recalculation for the affected items and ALL ITEMS that follow it
+    const updatedTimesById: Record<string, { date: string; time: string; iso: string }> = {};
     const updates = [];
-    for (let i = prevIdx; i < reordered.length; i++) {
-        const apt = reordered[i];
-        
-        // Add minimal offsets (milliseconds) to ensure precise DB sorting 
-        const newTime = new Date(baseTime.getTime() + i); 
-        updates.push(supabase.from('appointments').update({ date_time: newTime.toISOString() }).eq('id', apt.id));
-        
-        // Add this item's service time so the next person in loop starts at correct offset
-        const service = dbServices.find(s => s.id === apt.service_id);
-        const durationMins = service ? (service.duration_minutes || 30) : 30;
-        baseTime = new Date(baseTime.getTime() + durationMins * 60000);
+
+    for (let i = startIdx; i < reordered.length; i++) {
+      const aptRow = reordered[i];
+      // Add minimal ms offset to ensure deterministic DB sorting
+      const newTime = new Date(baseTime.getTime() + i);
+      const localDate = `${newTime.getFullYear()}-${String(newTime.getMonth() + 1).padStart(2, '0')}-${String(newTime.getDate()).padStart(2, '0')}`;
+      const localTime = newTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+      updatedTimesById[aptRow.id] = { date: localDate, time: localTime, iso: newTime.toISOString() };
+
+      updates.push(
+        supabase
+          .from('appointments')
+          .update({ date_time: newTime.toISOString() })
+          .eq('id', aptRow.id)
+      );
+
+      const service = dbServices.find((s) => s.id === aptRow.service_id);
+      const durationMins = service ? (service.duration_minutes || 30) : 30;
+      baseTime = new Date(baseTime.getTime() + durationMins * 60000);
     }
+
+    // Immediate local UI feedback sorted chronologically
+    setAppointments((prev) =>
+      prev
+        .map((a) => {
+          const nextSlot = updatedTimesById[a.id];
+          if (!nextSlot) return a;
+          return { ...a, date: nextSlot.date, time: nextSlot.time };
+        })
+        .sort((a, b) => {
+          if (a.status === 'attending' && b.status !== 'attending') return -1;
+          if (b.status === 'attending' && a.status !== 'attending') return 1;
+          return `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`);
+        })
+    );
 
     await Promise.all(updates);
   };
@@ -3352,13 +3392,13 @@ const getPlanCapabilities = (planName: string) => {
                       )}
                     </select>
                   </div>
-                  <div style={{ flex: 1, minWidth: '110px' }}>
+                  <div style={{ flex: 1, minWidth: '155px' }}>
                     <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>HORA</label>
-                    <input 
-                      type="time" 
+                    <TimeInputPicker
                       value={newClient.time}
-                      onChange={(e) => setNewClient({...newClient, time: e.target.value})}
-                      style={{ width: '100%', padding: '0.6rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                      onChange={(val) => setNewClient({ ...newClient, time: val })}
+                      format={timeFormat}
+                      compact
                     />
                   </div>
                   <div style={{ flex: 1, minWidth: '140px' }}>
@@ -3416,7 +3456,7 @@ const getPlanCapabilities = (planName: string) => {
                 );
               }
 
-              const renderAppointmentCard = (apt: Appointment, laneIdx: number) => {
+              const renderAppointmentCard = (apt: Appointment, laneIdx: number, laneApts: Appointment[]) => {
                 const isToday = selectedDate === getTodayStr();
                 const isCancelled = apt.status === 'cancelled';
 
@@ -3468,10 +3508,34 @@ const getPlanCapabilities = (planName: string) => {
                             </span>
                           )}
                         </div>
-                        <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', margin: 0 }}>
-                          {apt.service} {apt.staffId && `• ${staff.find(s => s.id === apt.staffId)?.name || '...'}`} • <span style={{ color: 'var(--primary)', fontWeight: 800 }}>{apt.time}</span>
+                        <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                          <span>{apt.service} {apt.staffId && `• ${staff.find(s => s.id === apt.staffId)?.name || '...'}`} •</span>
+                          <button
+                            type="button"
+                            title="Toca para cambiar la hora o editar cita"
+                            onClick={() => {
+                              setEditingApt(apt);
+                              setShowEditModal(true);
+                            }}
+                            style={{
+                              background: 'rgba(245,158,11,0.12)',
+                              border: '1px solid rgba(245,158,11,0.32)',
+                              color: 'var(--primary)',
+                              fontWeight: 800,
+                              fontSize: '0.7rem',
+                              padding: '0.06rem 0.38rem',
+                              borderRadius: '6px',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.2rem',
+                            }}
+                          >
+                            {formatTimeDisplay(apt.time, timeFormat)}
+                            <Edit size={10} />
+                          </button>
                           {apt.status === 'attending' && apt.date === getTodayStr() && (
-                            <span style={{ marginLeft: '0.5rem', color: 'var(--success)', fontWeight: 900 }}>{formatTime(getAptRemainingSeconds(apt))}</span>
+                            <span style={{ marginLeft: '0.2rem', color: 'var(--success)', fontWeight: 900 }}>{formatTime(getAptRemainingSeconds(apt))}</span>
                           )}
                         </p>
                       </div>
@@ -3551,21 +3615,63 @@ const getPlanCapabilities = (planName: string) => {
                       )}
 
                       {/* Secondary Mini Actions */}
-                      <div style={{ display: 'flex', gap: '0.3rem' }}>
+                      <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'nowrap' }}>
                         {apt.status === 'waiting' && (() => {
-                          const waitingToday = appointments.filter((a: Appointment) => a.date === selectedDate && a.status !== 'finished' && a.status !== 'cancelled');
-                          const myIdx = waitingToday.findIndex((a: Appointment) => a.id === apt.id);
-                          return myIdx > 0 && waitingToday[myIdx - 1]?.status !== 'attending' ? (
-                            <button
-                              title="Adelantar"
-                              className="btn btn-outline"
-                              onClick={() => moveUp(myIdx)}
-                              style={{ color: 'var(--primary)', borderColor: 'var(--primary)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                            >
-                              ↑
-                            </button>
-                          ) : null;
+                          const activeLane = laneApts.filter((a: Appointment) => a.status !== 'finished' && a.status !== 'cancelled');
+                          const myIdx = activeLane.findIndex((a: Appointment) => a.id === apt.id);
+                          const canMoveUp = myIdx > 0 && activeLane[myIdx - 1]?.status !== 'attending';
+                          const canMoveDown = myIdx >= 0 && myIdx < activeLane.length - 1 && activeLane[myIdx + 1]?.status !== 'attending';
+                          return (
+                            <>
+                              {canMoveUp && (
+                                <button
+                                  type="button"
+                                  title="Subir / Adelantar un puesto"
+                                  className="btn btn-outline"
+                                  onClick={() => reorderAppointment(apt.id, 'up', activeLane)}
+                                  style={{ color: 'var(--primary)', borderColor: 'var(--primary)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900 }}
+                                >
+                                  ↑
+                                </button>
+                              )}
+                              {canMoveDown && (
+                                <button
+                                  type="button"
+                                  title="Bajar / Atrasar un puesto"
+                                  className="btn btn-outline"
+                                  onClick={() => reorderAppointment(apt.id, 'down', activeLane)}
+                                  style={{ color: '#a5b4fc', borderColor: 'rgba(129,140,248,0.55)', background: 'rgba(99,102,241,0.08)', padding: '0', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900 }}
+                                >
+                                  ↓
+                                </button>
+                              )}
+                            </>
+                          );
                         })()}
+                        {!isCancelled && (
+                          <button
+                            type="button"
+                            title="Editar hora, fecha o detalles"
+                            className="btn btn-outline"
+                            onClick={() => {
+                              setEditingApt(apt);
+                              setShowEditModal(true);
+                            }}
+                            style={{
+                              color: 'var(--text)',
+                              borderColor: 'var(--border)',
+                              background: 'rgba(255,255,255,0.04)',
+                              padding: '0',
+                              width: '32px',
+                              height: '32px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Edit size={14} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="Avisar turno por WhatsApp"
@@ -3805,7 +3911,7 @@ const getPlanCapabilities = (planName: string) => {
                             </p>
                           ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                              {proApts.map((apt, idx) => renderAppointmentCard(apt, idx))}
+                              {proApts.map((apt, idx) => renderAppointmentCard(apt, idx, proApts))}
                             </div>
                           )}
                         </div>
@@ -3817,7 +3923,7 @@ const getPlanCapabilities = (planName: string) => {
                         <div style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--text-muted)' }}>
                           Sin profesional asignado / Primer disponible ({unassignedApts.length})
                         </div>
-                        {unassignedApts.map((apt, idx) => renderAppointmentCard(apt, idx))}
+                        {unassignedApts.map((apt, idx) => renderAppointmentCard(apt, idx, unassignedApts))}
                       </div>
                     )}
                   </div>
@@ -3826,7 +3932,7 @@ const getPlanCapabilities = (planName: string) => {
 
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  {filteredApts.map((apt, idx) => renderAppointmentCard(apt, idx))}
+                  {filteredApts.map((apt, idx) => renderAppointmentCard(apt, idx, filteredApts))}
                 </div>
               );
             })()}
@@ -3851,7 +3957,7 @@ const getPlanCapabilities = (planName: string) => {
                           <div key={pend.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.6rem', background: 'var(--background)', borderRadius: 'var(--radius-md)', border: '1px solid rgba(16,185,129,0.2)' }}>
                             <div>
                               <span style={{ fontWeight: 800, fontSize: '0.85rem' }}>{pend.clientName}</span>
-                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block' }}>{pend.date} {pend.time} - {pend.service}</span>
+                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block' }}>{pend.date} {formatTimeDisplay(pend.time, timeFormat)} - {pend.service}</span>
                             </div>
                             <div style={{ display: 'flex', gap: '0.5rem' }}>
                               <button 
@@ -3986,7 +4092,7 @@ const getPlanCapabilities = (planName: string) => {
                             <div>
                               <span style={{ fontWeight: 800, fontSize: '0.85rem' }}>{fut.clientName}</span>
                               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block' }}>
-                                {new Date(`${fut.date}T00:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} {fut.time} - {fut.service}
+                                {new Date(`${fut.date}T00:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} {formatTimeDisplay(fut.time, timeFormat)} - {fut.service}
                               </span>
                             </div>
                             <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -4030,6 +4136,7 @@ const getPlanCapabilities = (planName: string) => {
             onWhatsAppAlert={sendWhatsAppAlert}
             initialTargetDate={targetAgendaDate}
             onScheduleNew={handleOpenScheduleModal}
+            timeFormat={timeFormat}
             onEdit={(apt) => {
               setEditingApt(apt);
               setShowEditModal(true);
@@ -5524,13 +5631,10 @@ const getPlanCapabilities = (planName: string) => {
               {/* Selector de Hora */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                 <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>HORA PROGRAMADA</label>
-                <input 
-                  type="time" 
+                <TimeInputPicker
                   value={scheduleData.time}
-                  onChange={(e) => setScheduleData(prev => ({ ...prev, time: e.target.value }))}
-                  className="input"
-                  style={{ width: '100%', padding: '0.6rem' }}
-                  required
+                  onChange={(val) => setScheduleData(prev => ({ ...prev, time: val }))}
+                  format={timeFormat}
                 />
               </div>
 
@@ -5649,15 +5753,52 @@ const getPlanCapabilities = (planName: string) => {
         </div>
       )}
 
-      {/* Edit Record Modal */}
-      {showEditModal && editingApt && (
-        <div className="modal-overlay">
-          <div className="card animate-scale-in" style={{ width: '100%', maxWidth: '400px', padding: '1.5rem' }}>
-            <h3 style={{ fontSize: '1.125rem', fontWeight: 900, marginBottom: '1.25rem' }}>Editar Registro</h3>
+      {/* Edit Record Modal (Portal to body so it is always centered without scrolling) */}
+      {showEditModal && editingApt && typeof document !== 'undefined' && createPortal(
+        <div
+          onClick={() => setShowEditModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(0, 0, 0, 0.78)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            overflowY: 'auto',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="card animate-scale-in"
+            style={{
+              width: '100%',
+              maxWidth: '430px',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+              padding: '1.35rem',
+              borderRadius: '18px',
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.65)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 900, margin: 0 }}>Editar Cita / Hora</h3>
+              <button
+                type="button"
+                onClick={() => setShowEditModal(false)}
+                style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border)', color: 'var(--text-muted)', width: '30px', height: '30px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+              >
+                <X size={15} />
+              </button>
+            </div>
             
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>CLIENTE</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)' }}>CLIENTE</label>
                 <input 
                   type="text" 
                   value={editingApt.clientName}
@@ -5665,9 +5806,30 @@ const getPlanCapabilities = (planName: string) => {
                   className="input"
                 />
               </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)' }}>FECHA</label>
+                  <input 
+                    type="date" 
+                    value={editingApt.date}
+                    onChange={(e) => setEditingApt({...editingApt, date: e.target.value})}
+                    className="input"
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--primary)' }}>HORA ({timeFormat === '12h' ? '12h AM/PM' : '24h'})</label>
+                  <TimeInputPicker
+                    value={editingApt.time}
+                    onChange={(val) => setEditingApt({ ...editingApt, time: val })}
+                    format={timeFormat}
+                    compact
+                  />
+                </div>
+              </div>
               
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>SERVICIO</label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)' }}>SERVICIO</label>
                 <select 
                   value={editingApt.service}
                   onChange={(e) => setEditingApt({...editingApt, service: e.target.value})}
@@ -5677,58 +5839,80 @@ const getPlanCapabilities = (planName: string) => {
                 </select>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>FECHA</label>
-                  <input 
-                    type="date" 
-                    value={editingApt.date}
-                    onChange={(e) => setEditingApt({...editingApt, date: e.target.value})}
+              {staff.filter((s) => s.accessRole !== 'receptionist').length > 1 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                  <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)' }}>PROFESIONAL</label>
+                  <select
+                    value={editingApt.staffId || ''}
+                    onChange={(e) => setEditingApt({ ...editingApt, staffId: e.target.value || undefined })}
                     className="input"
-                  />
+                  >
+                    <option value="">Cualquiera / Sin asignar</option>
+                    {staff.filter((s) => s.accessRole !== 'receptionist').map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>HORA</label>
-                  <input 
-                    type="time" 
-                    value={editingApt.time}
-                    onChange={(e) => setEditingApt({...editingApt, time: e.target.value})}
-                    className="input"
-                  />
-                </div>
-              </div>
+              )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>NOTAS INTERNAS / ADELANTOS</label>
-                  <textarea 
-                    rows={3}
-                    value={editingApt.adminNotes || ''}
-                    placeholder="Ej: Dejó $10 de adelanto. Quiere corte clásico..."
-                    onChange={(e) => setEditingApt({...editingApt, adminNotes: e.target.value})}
-                    className="input"
-                    style={{ resize: 'none' }}
-                  />
-                </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)' }}>NOTAS INTERNAS / ADELANTOS</label>
+                <textarea 
+                  rows={2}
+                  value={editingApt.adminNotes || ''}
+                  placeholder="Ej: Dejó $10 de adelanto. Quiere corte clásico..."
+                  onChange={(e) => setEditingApt({...editingApt, adminNotes: e.target.value})}
+                  className="input"
+                  style={{ resize: 'none' }}
+                />
               </div>
+            </div>
 
-            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '2rem' }}>
-              <button className="btn btn-outline" style={{ flex: 1 }} onClick={() => setShowEditModal(false)}>Cancelar</button>
+            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.35rem' }}>
+              <button type="button" className="btn btn-outline" style={{ flex: 1 }} onClick={() => setShowEditModal(false)}>Cancelar</button>
               <button 
+                type="button"
                 className="btn btn-primary" 
-                style={{ flex: 1 }}
+                style={{ flex: 1, fontWeight: 800 }}
                 onClick={async () => {
                   try {
                     const aptDate = new Date(`${editingApt.date}T${editingApt.time}:00`);
                     const selectedServiceObj = dbServices.find(s => s.name === editingApt.service);
                     
-                    const { error } = await supabase.from('appointments').update({
+                    const updatePayload: any = {
                       client_name: editingApt.clientName,
-                      service_id: selectedServiceObj?.id,
                       date_time: aptDate.toISOString(),
-                      admin_notes: editingApt.adminNotes
-                    }).eq('id', editingApt.id);
+                      admin_notes: editingApt.adminNotes || null,
+                      staff_id: editingApt.staffId || null,
+                    };
+                    if (selectedServiceObj?.id) {
+                      updatePayload.service_id = selectedServiceObj.id;
+                    }
+
+                    const { error } = await supabase.from('appointments').update(updatePayload).eq('id', editingApt.id);
 
                     if (!error) {
+                      setAppointments((prev) =>
+                        prev
+                          .map((a) =>
+                            a.id === editingApt.id
+                              ? {
+                                  ...a,
+                                  clientName: editingApt.clientName,
+                                  service: editingApt.service,
+                                  date: editingApt.date,
+                                  time: editingApt.time,
+                                  staffId: editingApt.staffId || undefined,
+                                  adminNotes: editingApt.adminNotes,
+                                }
+                              : a
+                          )
+                          .sort((a, b) => {
+                            if (a.status === 'attending' && b.status !== 'attending') return -1;
+                            if (b.status === 'attending' && a.status !== 'attending') return 1;
+                            return `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`);
+                          })
+                      );
                       setShowEditModal(false);
                       setTargetAptAction(null);
                       setEditingApt(null);
@@ -5745,7 +5929,8 @@ const getPlanCapabilities = (planName: string) => {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {showReceiptModal && lastProcessedTx && (

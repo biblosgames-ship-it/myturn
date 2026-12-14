@@ -5,7 +5,7 @@ import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
 import { ChatMessageContent } from './ChatMessageContent';
-import { getBusinessHoursInfo } from '../lib/scheduleUtils';
+import { TimeFormat, formatTimeDisplay, getBusinessHoursInfo, resolveTimeFormat } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
 import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, encodeChatLocationToken, uploadOrderFile } from '../lib/orderFilesUtils';
@@ -38,6 +38,7 @@ interface BusinessData {
   slogan?: string;
   isOpen: boolean;
   schedule?: any[];
+  timeFormat?: TimeFormat;
   customPromotions?: { id: string; title: string; subtitle?: string; badge?: string; link?: string; image_url?: string; is_active: boolean }[];
   showGlobalAds?: boolean;
   ownerEmail?: string | null;
@@ -196,7 +197,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const isSmallScreen = windowWidth < 480;
 
   const business = dbBusiness;
-  const businessHoursInfo = getBusinessHoursInfo(business?.schedule, business?.isOpen, isGlobalPaused);
+  const businessHoursInfo = getBusinessHoursInfo(business?.schedule, business?.isOpen, isGlobalPaused, business?.timeFormat);
 
   const fetchApprovedReviews = useCallback(async () => {
     if (!dbBusiness?.id) return;
@@ -589,6 +590,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             slogan: tenant.slogan || '',
             isOpen: tenant.is_open ?? true,
             schedule: tenant.schedule || [],
+            timeFormat: resolveTimeFormat(tenant.lunch_break),
             customPromotions: tenant.custom_promotions || [],
             showGlobalAds: tenant.show_global_ads ?? true,
             ownerEmail: tenant.owner_email || null,
@@ -1563,7 +1565,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             const rawWeekday = isValidDate ? aptDate.toLocaleDateString('es-ES', { weekday: 'long' }) : '';
             const weekdayLabel = rawWeekday ? rawWeekday.charAt(0).toUpperCase() + rawWeekday.slice(1) : 'Hoy';
 
-            const formatTime12h = (rawTime?: string, d?: Date) => {
+            const formatAptTime = (rawTime?: string, d?: Date) => {
               let h = d && !isNaN(d.getTime()) ? d.getHours() : 8;
               let m = d && !isNaN(d.getTime()) ? d.getMinutes() : 0;
               if (rawTime && rawTime.includes(':')) {
@@ -1573,12 +1575,11 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   m = mm;
                 }
               }
-              const suffix = h >= 12 ? 'p. m.' : 'a. m.';
-              const hour12 = h % 12 === 0 ? 12 : h % 12;
-              return `${hour12}:${String(m).padStart(2, '0')} ${suffix}`;
+              const hhmm = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+              return formatTimeDisplay(hhmm, business?.timeFormat || '12h');
             };
 
-            const timeDisplay = formatTime12h(apt?.time, aptDate);
+            const timeDisplay = formatAptTime(apt?.time, aptDate);
             const isInService = Boolean(apt?.active);
 
             return (
@@ -2380,7 +2381,8 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               const diffHrs = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
               const isToday = getLocalDateStr(aptDate) === getLocalDateStr();
               const isPast = diffMs < 0;
-              const timeStr = aptDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+              const raw24 = aptDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+              const timeStr = formatTimeDisplay(raw24, business?.timeFormat || '12h');
               const dateLabel = aptDate.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
               const countdownText = isPast ? 'Pasada' : isToday ? `Hoy a las ${timeStr}` : diffDays === 0 ? `En ${diffHrs}h` : diffDays === 1 ? 'Mañana' : `En ${diffDays} días`;
               const countdownColor = isPast ? '#6b7280' : isToday ? 'var(--success)' : diffDays <= 3 ? 'var(--primary)' : 'var(--text)';

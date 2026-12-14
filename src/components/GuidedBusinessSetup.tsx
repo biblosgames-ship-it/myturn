@@ -40,6 +40,8 @@ import {
   slugifyBusinessName
 } from '../lib/businessPresets';
 import { NicheIcon } from './ui/NicheIcon';
+import { TimeInputPicker } from './TimeInputPicker';
+import { TimeFormat, resolveTimeFormat } from '../lib/scheduleUtils';
 
 type WizardService = StarterService & { priceMax?: number | null };
 
@@ -169,13 +171,16 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
       ? storedDraft.scheduleDays
       : DEFAULT_DAYS
   );
-  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[] }>(
-    storedDraft?.lunchBreak || {
-      start: '13:00',
-      end: '14:00',
-      enabled: false,
-      days: [...WEEKDAYS_LUNCH_DEFAULT]
-    }
+  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[]; timeFormat?: TimeFormat }>(
+    storedDraft?.lunchBreak
+      ? { ...storedDraft.lunchBreak, timeFormat: resolveTimeFormat(storedDraft.lunchBreak) }
+      : {
+          start: '13:00',
+          end: '14:00',
+          enabled: false,
+          days: [...WEEKDAYS_LUNCH_DEFAULT],
+          timeFormat: '12h'
+        }
   );
   const [savingBusiness, setSavingBusiness] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -2048,18 +2053,58 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                 </div>
               </div>
 
+              {/* Time Format Selector (12h AM/PM vs 24h) */}
+              <div style={{ marginBottom: '1.1rem' }}>
+                <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a1a1aa', display: 'block', marginBottom: '0.45rem' }}>
+                  FORMATO DE HORA PARA TU NEGOCIO Y CLIENTES
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setLunchBreak({ ...lunchBreak, timeFormat: '12h' })}
+                    style={{
+                      padding: '0.6rem 0.65rem',
+                      borderRadius: '11px',
+                      border: resolveTimeFormat(lunchBreak) === '12h' ? '1.5px solid #f59e0b' : '1px solid rgba(255,255,255,0.1)',
+                      background: resolveTimeFormat(lunchBreak) === '12h' ? 'rgba(245,158,11,0.16)' : '#09090b',
+                      color: resolveTimeFormat(lunchBreak) === '12h' ? '#fbbf24' : '#a1a1aa',
+                      fontWeight: 800,
+                      fontSize: '0.78rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ☀️ 12 Horas (AM / PM)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLunchBreak({ ...lunchBreak, timeFormat: '24h' })}
+                    style={{
+                      padding: '0.6rem 0.65rem',
+                      borderRadius: '11px',
+                      border: resolveTimeFormat(lunchBreak) === '24h' ? '1.5px solid #818cf8' : '1px solid rgba(255,255,255,0.1)',
+                      background: resolveTimeFormat(lunchBreak) === '24h' ? 'rgba(99,102,241,0.16)' : '#09090b',
+                      color: resolveTimeFormat(lunchBreak) === '24h' ? '#a5b4fc' : '#a1a1aa',
+                      fontWeight: 800,
+                      fontSize: '0.78rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    🕒 24 Horas (14:00)
+                  </button>
+                </div>
+              </div>
+
               {/* Open / Close Times */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.85rem', marginBottom: '1.25rem' }}>
                 <div>
                   <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#a1a1aa', display: 'block', marginBottom: '0.4rem' }}>
                     <Clock size={12} style={{ verticalAlign: 'middle', marginRight: '0.25rem' }} />
                     HORA DE APERTURA
                   </label>
-                  <input
-                    type="time"
+                  <TimeInputPicker
                     value={openTime}
-                    onChange={(e) => setOpenTime(e.target.value)}
-                    style={{ width: '100%' }}
+                    onChange={setOpenTime}
+                    format={resolveTimeFormat(lunchBreak)}
                   />
                 </div>
                 <div>
@@ -2067,11 +2112,10 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
                     <Clock size={12} style={{ verticalAlign: 'middle', marginRight: '0.25rem' }} />
                     HORA DE CIERRE
                   </label>
-                  <input
-                    type="time"
+                  <TimeInputPicker
                     value={closeTime}
-                    onChange={(e) => setCloseTime(e.target.value)}
-                    style={{ width: '100%' }}
+                    onChange={setCloseTime}
+                    format={resolveTimeFormat(lunchBreak)}
                   />
                 </div>
               </div>
@@ -2103,23 +2147,23 @@ export const GuidedBusinessSetup: React.FC<GuidedBusinessSetupProps> = ({
 
                 {lunchBreak.enabled && (
                   <>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '0.75rem' }}>
                       <div>
                         <label style={{ fontSize: '0.68rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>INICIO</label>
-                        <input
-                          type="time"
+                        <TimeInputPicker
                           value={lunchBreak.start}
-                          onChange={(e) => setLunchBreak({ ...lunchBreak, start: e.target.value })}
-                          style={{ width: '100%' }}
+                          onChange={(val) => setLunchBreak({ ...lunchBreak, start: val })}
+                          format={resolveTimeFormat(lunchBreak)}
+                          compact
                         />
                       </div>
                       <div>
                         <label style={{ fontSize: '0.68rem', color: '#a1a1aa', fontWeight: 700, display: 'block', marginBottom: '0.2rem' }}>FIN</label>
-                        <input
-                          type="time"
+                        <TimeInputPicker
                           value={lunchBreak.end}
-                          onChange={(e) => setLunchBreak({ ...lunchBreak, end: e.target.value })}
-                          style={{ width: '100%' }}
+                          onChange={(val) => setLunchBreak({ ...lunchBreak, end: val })}
+                          format={resolveTimeFormat(lunchBreak)}
+                          compact
                         />
                       </div>
                     </div>

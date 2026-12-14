@@ -1,7 +1,63 @@
+export type TimeFormat = '12h' | '24h';
+
 export interface ScheduleDayItem {
   day: string;
   isOpen: boolean;
   hours?: string;
+}
+
+export function resolveTimeFormat(lunchBreak?: any): TimeFormat {
+  if (lunchBreak && typeof lunchBreak === 'object' && lunchBreak.timeFormat === '24h') {
+    return '24h';
+  }
+  return '12h';
+}
+
+export function parseTimeTo24h(raw?: string | null): string {
+  const cleaned = (raw || '').trim();
+  if (!cleaned) return '';
+  const ampmMatch = cleaned.match(/^(\d{1,2}):(\d{2})\s*([ap])\.?\s*m\.?$/i);
+  if (ampmMatch) {
+    let h = parseInt(ampmMatch[1], 10);
+    const m = ampmMatch[2];
+    const period = ampmMatch[3].toUpperCase();
+    if (period === 'P' && h < 12) h += 12;
+    if (period === 'A' && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${m}`;
+  }
+  const h24Match = cleaned.match(/^(\d{1,2}):(\d{2})$/);
+  if (h24Match) {
+    const h = Math.min(23, Math.max(0, parseInt(h24Match[1], 10)));
+    const m = Math.min(59, Math.max(0, parseInt(h24Match[2], 10)));
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  return cleaned;
+}
+
+export function splitHoursRange(rawHours?: string): { start: string; end: string } {
+  if (!rawHours || !rawHours.trim()) return { start: '09:00', end: '18:00' };
+  const parts = rawHours.split(/\s*[-–—]\s*/);
+  if (parts.length === 2) {
+    return {
+      start: parseTimeTo24h(parts[0]) || '09:00',
+      end: parseTimeTo24h(parts[1]) || '18:00',
+    };
+  }
+  return { start: '09:00', end: '18:00' };
+}
+
+export function formatTimeDisplay(raw: string, format: TimeFormat = '12h'): string {
+  const canonical = parseTimeTo24h(raw);
+  const match = canonical.match(/^(\d{2}):(\d{2})$/);
+  if (!match) return raw || '';
+  const h24 = parseInt(match[1], 10);
+  const mins = match[2];
+  if (format === '24h') {
+    return `${String(h24).padStart(2, '0')}:${mins}`;
+  }
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${mins} ${suffix}`;
 }
 
 export interface NormalizedScheduleDay {
@@ -42,28 +98,11 @@ function normalizeDayName(day: string): string {
     .trim();
 }
 
-function formatSingleTime(raw: string): string {
-  const cleaned = raw.trim();
-  if (!cleaned) return '';
-  // Already in 12h format (AM/PM)
-  if (/[ap]\.?m\.?/i.test(cleaned)) {
-    return cleaned.replace(/\s+/g, ' ').toUpperCase();
-  }
-  const match = cleaned.match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) return cleaned;
-  const h24 = parseInt(match[1], 10);
-  const mins = match[2];
-  if (isNaN(h24) || h24 < 0 || h24 > 23) return cleaned;
-  const suffix = h24 >= 12 ? 'PM' : 'AM';
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  return `${h12}:${mins} ${suffix}`;
-}
-
-export function formatHoursRange(rawHours?: string): string {
-  if (!rawHours || !rawHours.trim()) return '9:00 AM - 6:00 PM';
+export function formatHoursRange(rawHours?: string, format: TimeFormat = '12h'): string {
+  if (!rawHours || !rawHours.trim()) return format === '24h' ? '09:00 - 18:00' : '9:00 AM - 6:00 PM';
   const parts = rawHours.split(/\s*[-–—]\s*/);
   if (parts.length === 2) {
-    return `${formatSingleTime(parts[0])} - ${formatSingleTime(parts[1])}`;
+    return `${formatTimeDisplay(parts[0], format)} - ${formatTimeDisplay(parts[1], format)}`;
   }
   return rawHours.trim();
 }
@@ -71,7 +110,8 @@ export function formatHoursRange(rawHours?: string): string {
 export function getBusinessHoursInfo(
   schedule?: any[] | null,
   isOpenFlag?: boolean | null,
-  isPausedFlag?: boolean | null
+  isPausedFlag?: boolean | null,
+  timeFormat: TimeFormat = '12h'
 ): BusinessHoursInfo {
   const now = new Date();
   // JS getDay(): 0=Domingo, 1=Lunes, ... 6=Sábado
@@ -93,7 +133,7 @@ export function getBusinessHoursInfo(
         return {
           day: canonicalDay,
           isOpen: dayIsOpen,
-          hoursFormatted: dayIsOpen ? formatHoursRange(found?.hours) : 'Cerrado',
+          hoursFormatted: dayIsOpen ? formatHoursRange(found?.hours, timeFormat) : 'Cerrado',
           isToday: canonicalNorm === todayNorm
         };
       })
