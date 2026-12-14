@@ -50,7 +50,8 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
     commission: 50,
     imageUrl: '',
     email: '',
-    accessRole: 'professional'
+    accessRole: 'professional',
+    compensationType: 'percentage'
   });
 
   const caps = getPlanCapabilities(plan);
@@ -106,16 +107,22 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
     try {
       const cleanEmail = (newStaff.email || '').trim().toLowerCase() || null;
       const accessRole = newStaff.accessRole || 'professional';
+      const compensationType: 'percentage' | 'chair_rental' =
+        accessRole === 'receptionist' ? 'percentage' : (newStaff.compensationType || 'percentage');
       const fullPayload: any = {
         tenant_id: tenantId,
         name: newStaff.name.trim(),
         role:
           newStaff.role?.trim() ||
           (accessRole === 'receptionist' ? 'Secretaria / Recepción' : 'Especialista'),
-        commission_rate: accessRole === 'receptionist' ? 0 : Number(newStaff.commission || 50),
+        commission_rate:
+          accessRole === 'receptionist' || compensationType === 'chair_rental'
+            ? 0
+            : Number(newStaff.commission || 50),
         image_url: newStaff.imageUrl || '',
         email: cleanEmail,
-        access_role: accessRole
+        access_role: accessRole,
+        compensation_type: compensationType
       };
 
       let { data, error } = await supabase
@@ -124,29 +131,42 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
         .select()
         .single();
 
-      // Graceful fallback if migration v62 hasn't been applied yet
+      // Graceful fallback if migration v72 or v62 hasn't been applied yet
       if (
         error &&
         (error.code === 'PGRST204' ||
+          error.message?.includes('compensation_type') ||
           error.message?.includes('email') ||
           error.message?.includes('access_role'))
       ) {
+        const missingOnlyComp = error.message?.includes('compensation_type');
+        const retryPayload = missingOnlyComp
+          ? {
+              tenant_id: tenantId,
+              name: fullPayload.name,
+              role: fullPayload.role,
+              commission_rate: fullPayload.commission_rate,
+              image_url: fullPayload.image_url,
+              email: cleanEmail,
+              access_role: accessRole
+            }
+          : {
+              tenant_id: tenantId,
+              name: fullPayload.name,
+              role: fullPayload.role,
+              commission_rate: fullPayload.commission_rate,
+              image_url: fullPayload.image_url
+            };
         const retry = await supabase
           .from('staff_members')
-          .insert({
-            tenant_id: tenantId,
-            name: fullPayload.name,
-            role: fullPayload.role,
-            commission_rate: fullPayload.commission_rate,
-            image_url: fullPayload.image_url
-          })
+          .insert(retryPayload)
           .select()
           .single();
         data = retry.data;
         error = retry.error;
-        if (!error && cleanEmail) {
+        if (!error && (compensationType === 'chair_rental' || cleanEmail)) {
           alert(
-            'Profesional registrado. Para habilitar el acceso por correo independiente, ejecuta la migración supabase_migration_v62.sql en Supabase.'
+            'Profesional registrado. Ejecuta la migración supabase_migration_v72_staff_isolation_chair_rental.sql en Supabase para activar el modo Alquiler de Asiento y su privacidad en base de datos.'
           );
         }
       }
@@ -156,11 +176,12 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
           id: data.id,
           name: data.name,
           role: data.role,
-          commission: data.commission_rate ?? 50,
+          commission: compensationType === 'chair_rental' ? 0 : (data.commission_rate ?? 50),
           imageUrl: data.image_url || '',
           email: data.email || cleanEmail || undefined,
           userId: data.user_id || undefined,
-          accessRole: data.access_role || accessRole
+          accessRole: data.access_role || accessRole,
+          compensationType: (data.compensation_type as any) || compensationType
         };
         setStaff((prev) => [...prev, s]);
         setShowAddModal(false);
@@ -170,7 +191,8 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
           commission: 50,
           imageUrl: '',
           email: '',
-          accessRole: 'professional'
+          accessRole: 'professional',
+          compensationType: 'percentage'
         });
       } else {
         console.error(error);
@@ -188,12 +210,18 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
     try {
       const cleanEmail = (editingStaff.email || '').trim().toLowerCase() || null;
       const accessRole = editingStaff.accessRole || 'professional';
+      const compensationType: 'percentage' | 'chair_rental' =
+        accessRole === 'receptionist' ? 'percentage' : (editingStaff.compensationType || 'percentage');
       const updatePayload: any = {
         name: editingStaff.name.trim(),
         role: editingStaff.role.trim() || 'Especialista',
-        commission_rate: accessRole === 'receptionist' ? 0 : Number(editingStaff.commission || 50),
+        commission_rate:
+          accessRole === 'receptionist' || compensationType === 'chair_rental'
+            ? 0
+            : Number(editingStaff.commission || 50),
         email: cleanEmail,
-        access_role: accessRole
+        access_role: accessRole,
+        compensation_type: compensationType
       };
 
       let { error } = await supabase
@@ -204,21 +232,33 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
       if (
         error &&
         (error.code === 'PGRST204' ||
+          error.message?.includes('compensation_type') ||
           error.message?.includes('email') ||
           error.message?.includes('access_role'))
       ) {
+        const missingOnlyComp = error.message?.includes('compensation_type');
         const retry = await supabase
           .from('staff_members')
-          .update({
-            name: updatePayload.name,
-            role: updatePayload.role,
-            commission_rate: updatePayload.commission_rate
-          })
+          .update(
+            missingOnlyComp
+              ? {
+                  name: updatePayload.name,
+                  role: updatePayload.role,
+                  commission_rate: updatePayload.commission_rate,
+                  email: cleanEmail,
+                  access_role: accessRole
+                }
+              : {
+                  name: updatePayload.name,
+                  role: updatePayload.role,
+                  commission_rate: updatePayload.commission_rate
+                }
+          )
           .eq('id', editingStaff.id);
         error = retry.error;
-        if (!error && cleanEmail) {
+        if (!error) {
           alert(
-            'Datos básicos guardados. Ejecuta supabase_migration_v62.sql en Supabase para guardar el correo y tipo de acceso.'
+            'Datos básicos guardados. Ejecuta supabase_migration_v72_staff_isolation_chair_rental.sql en Supabase para guardar la modalidad de Alquiler de Asiento.'
           );
         }
       }
@@ -233,7 +273,8 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
                   role: updatePayload.role,
                   commission: updatePayload.commission_rate,
                   email: cleanEmail || undefined,
-                  accessRole
+                  accessRole,
+                  compensationType
                 }
               : s
           )
@@ -600,14 +641,23 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
 
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 {!isReceptionist && (
-                  <div style={{ flex: 1, background: 'var(--surface-hover)', padding: '0.65rem 0.75rem', borderRadius: 'var(--radius-sm)' }}>
-                    <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-muted)' }}>COMISIÓN</span>
-                    <p style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--success)' }}>{s.commission}%</p>
+                  <div style={{ flex: 1, background: s.compensationType === 'chair_rental' ? 'rgba(99,102,241,0.1)' : 'var(--surface-hover)', border: s.compensationType === 'chair_rental' ? '1px solid rgba(99,102,241,0.35)' : 'none', padding: '0.65rem 0.75rem', borderRadius: 'var(--radius-sm)' }}>
+                    {s.compensationType === 'chair_rental' ? (
+                      <>
+                        <span style={{ fontSize: '0.62rem', fontWeight: 800, color: '#a5b4fc' }}>MODALIDAD</span>
+                        <p style={{ fontSize: '0.84rem', fontWeight: 900, margin: '0.1rem 0 0', color: '#c7d2fe' }}>🪑 Alquiler de Asiento</p>
+                      </>
+                    ) : (
+                      <>
+                        <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--text-muted)' }}>POR PORCENTAJE</span>
+                        <p style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0, color: 'var(--success)' }}>{s.commission}%</p>
+                      </>
+                    )}
                   </div>
                 )}
-                <div style={{ flex: 1, background: 'var(--surface-hover)', padding: '0.65rem 0.75rem', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 800, color: isReceptionist ? '#c4b5fd' : 'var(--primary)' }}>
-                    {isReceptionist ? 'GESTIÓN DE TURNOS' : 'ACTIVO EN COLA'}
+                <div style={{ flex: 1, background: 'var(--surface-hover)', padding: '0.65rem 0.75rem', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+                  <span style={{ fontSize: '0.7rem', fontWeight: 800, color: isReceptionist ? '#c4b5fd' : s.compensationType === 'chair_rental' ? '#a5b4fc' : 'var(--primary)' }}>
+                    {isReceptionist ? 'GESTIÓN DE TURNOS' : s.compensationType === 'chair_rental' ? '🔒 PRIVADO (NO VISIBLE)' : 'ACTIVO EN COLA'}
                   </span>
                 </div>
               </div>
@@ -726,16 +776,66 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
               </div>
 
               {newStaff.accessRole !== 'receptionist' && (
-                <div>
-                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>COMISIÓN (%)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={newStaff.commission ?? 50}
-                    onChange={(e) => setNewStaff({ ...newStaff, commission: Number(e.target.value) })}
-                    style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
-                  />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                      MODALIDAD DE TRABAJO
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => setNewStaff((p) => ({ ...p, compensationType: 'percentage', commission: p.commission || 50 }))}
+                        style={{
+                          padding: '0.65rem 0.5rem',
+                          borderRadius: 'var(--radius-sm)',
+                          border: (newStaff.compensationType || 'percentage') === 'percentage' ? '1.5px solid var(--success)' : '1px solid var(--border)',
+                          background: (newStaff.compensationType || 'percentage') === 'percentage' ? 'rgba(16,185,129,0.12)' : 'var(--background)',
+                          color: (newStaff.compensationType || 'percentage') === 'percentage' ? '#34d399' : 'var(--text-muted)',
+                          fontSize: '0.75rem',
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        📊 Por Porcentaje
+                        <div style={{ fontSize: '0.62rem', fontWeight: 500, opacity: 0.85, marginTop: '2px' }}>Titular ve cola, agenda y finanzas</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNewStaff((p) => ({ ...p, compensationType: 'chair_rental', commission: 0 }))}
+                        style={{
+                          padding: '0.65rem 0.5rem',
+                          borderRadius: 'var(--radius-sm)',
+                          border: newStaff.compensationType === 'chair_rental' ? '1.5px solid #818cf8' : '1px solid var(--border)',
+                          background: newStaff.compensationType === 'chair_rental' ? 'rgba(99,102,241,0.14)' : 'var(--background)',
+                          color: newStaff.compensationType === 'chair_rental' ? '#c7d2fe' : 'var(--text-muted)',
+                          fontSize: '0.75rem',
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        🪑 Alquiler de Asiento
+                        <div style={{ fontSize: '0.62rem', fontWeight: 500, opacity: 0.85, marginTop: '2px' }}>Cola, agenda y finanzas privadas</div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {(newStaff.compensationType || 'percentage') === 'percentage' ? (
+                    <div>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>PORCENTAJE DE COMISIÓN (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={newStaff.commission ?? 50}
+                        onChange={(e) => setNewStaff({ ...newStaff, commission: Number(e.target.value) })}
+                        style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                      />
+                    </div>
+                  ) : (
+                    <div style={{ padding: '0.65rem 0.8rem', borderRadius: 'var(--radius-sm)', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.3)', fontSize: '0.74rem', color: '#c7d2fe', lineHeight: 1.4 }}>
+                      🔒 <strong>Modo Alquiler de Asiento:</strong> este profesional gestionará su propia cola, calendario, finanzas y reportes de forma privada. El titular no podrá ver sus clientes ni sus reportes.
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -830,16 +930,62 @@ export const StaffManagement: React.FC<StaffProps> = ({ staff, setStaff, plan, t
               </div>
 
               {editingStaff.accessRole !== 'receptionist' && (
-                <div>
-                  <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>COMISIÓN (%)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={editingStaff.commission}
-                    onChange={(e) => setEditingStaff({ ...editingStaff, commission: Number(e.target.value) })}
-                    style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
-                  />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>MODALIDAD DE TRABAJO</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => setEditingStaff((p) => (p ? { ...p, compensationType: 'percentage', commission: p.commission || 50 } : p))}
+                        style={{
+                          padding: '0.55rem',
+                          borderRadius: 'var(--radius-sm)',
+                          border: (editingStaff.compensationType || 'percentage') === 'percentage' ? '1.5px solid var(--success)' : '1px solid var(--border)',
+                          background: (editingStaff.compensationType || 'percentage') === 'percentage' ? 'rgba(16,185,129,0.12)' : 'var(--background)',
+                          color: (editingStaff.compensationType || 'percentage') === 'percentage' ? '#34d399' : 'var(--text-muted)',
+                          fontSize: '0.75rem',
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        📊 Por Porcentaje
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingStaff((p) => (p ? { ...p, compensationType: 'chair_rental', commission: 0 } : p))}
+                        style={{
+                          padding: '0.55rem',
+                          borderRadius: 'var(--radius-sm)',
+                          border: editingStaff.compensationType === 'chair_rental' ? '1.5px solid #818cf8' : '1px solid var(--border)',
+                          background: editingStaff.compensationType === 'chair_rental' ? 'rgba(99,102,241,0.14)' : 'var(--background)',
+                          color: editingStaff.compensationType === 'chair_rental' ? '#c7d2fe' : 'var(--text-muted)',
+                          fontSize: '0.75rem',
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        🪑 Alquiler de Asiento
+                      </button>
+                    </div>
+                  </div>
+
+                  {(editingStaff.compensationType || 'percentage') === 'percentage' ? (
+                    <div>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>PORCENTAJE DE COMISIÓN (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={editingStaff.commission}
+                        onChange={(e) => setEditingStaff({ ...editingStaff, commission: Number(e.target.value) })}
+                        style={{ width: '100%', padding: '0.7rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
+                      />
+                    </div>
+                  ) : (
+                    <div style={{ padding: '0.6rem 0.75rem', borderRadius: 'var(--radius-sm)', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.3)', fontSize: '0.72rem', color: '#c7d2fe', lineHeight: 1.4 }}>
+                      🔒 Modo privado: cola, agenda, finanzas y reportes exclusivos de este profesional.
+                    </div>
+                  )}
                 </div>
               )}
             </div>

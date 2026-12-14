@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Upload, MessageCircle, FileText, Trash2, Bell, MapPin, Navigation } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, Calendar, CheckCircle2, X, Scissors, Stethoscope, Palette, Brush, User, Heart, Activity, Coffee, Car, Smartphone, Zap, Star, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Upload, MessageCircle, FileText, Trash2, Bell, MapPin, Navigation, Repeat, Plus, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatServicePrice } from '../lib/priceUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
@@ -8,6 +8,11 @@ import { parseCoordsFromMapUrl } from '../lib/geoUtils';
 import {
   TimeFormat,
   formatTimeDisplay,
+  getBlockedSlotsForDate,
+  isAppointmentOverdueNoShow,
+  isDateFullyBlocked,
+  isTimeSlotBlocked,
+  resolveAllowMultiBooking,
   resolveTimeFormat,
   splitHoursRange,
 } from '../lib/scheduleUtils';
@@ -62,6 +67,10 @@ export const BookingFlow: React.FC<{
   const [selectedPro, setSelectedPro] = useState<{id: string, name: string} | null>(null);
   const [selectedDate, setSelectedDate] = useState(getTodayStr());
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [extraDates, setExtraDates] = useState<string[]>([]);
+  const [showRepeatPanel, setShowRepeatPanel] = useState(false);
+  const [extraDatesStatus, setExtraDatesStatus] = useState<Record<string, 'checking' | 'available' | 'busy' | 'closed' | 'blocked'>>({});
+  const [confirmedDates, setConfirmedDates] = useState<string[]>([]);
   const [timePreference, setTimePreference] = useState<'exact' | 'flexible'>('flexible');
   const [clientName, setClientName] = useState('');
   const [dayAppointments, setDayAppointments] = useState<any[]>([]);
@@ -151,6 +160,7 @@ export const BookingFlow: React.FC<{
 
   const generateTimeSlots = (intervalMinutes: number, dateStr: string, schedule: any[], lunch: any) => {
     if (!schedule || schedule.length === 0) return [];
+    if (isDateFullyBlocked(lunch, dateStr)) return [];
     const stepMinutes = Math.max(5, intervalMinutes || 30);
     const normalizeDay = (s: string) =>
       (s || '').toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -210,6 +220,19 @@ export const BookingFlow: React.FC<{
       
       if (isLunch) {
         currentTotalMinutes = lunchEnd > currentTotalMinutes ? lunchEnd : currentTotalMinutes + stepMinutes;
+        continue;
+      }
+
+      // Check owner-defined blocked ranges for this specific date
+      const manualBlock = isTimeSlotBlocked(lunch, dateStr, currentTotalMinutes, slotEndMinutes);
+      if (manualBlock) {
+        if (manualBlock.end) {
+          const [beH, beM] = manualBlock.end.split(':').map(Number);
+          const blockEndMin = !Number.isNaN(beH) && !Number.isNaN(beM) ? beH * 60 + beM : currentTotalMinutes + stepMinutes;
+          currentTotalMinutes = blockEndMin > currentTotalMinutes ? blockEndMin : currentTotalMinutes + stepMinutes;
+        } else {
+          currentTotalMinutes += stepMinutes;
+        }
         continue;
       }
 
@@ -297,17 +320,19 @@ export const BookingFlow: React.FC<{
         supabase.from('staff_members').select('*').eq('tenant_id', tenantId).order('created_at', { ascending: true }),
         supabase
           .from('appointments')
-          .select('staff_id, status')
+          .select('staff_id, status, date_time')
           .eq('tenant_id', tenantId)
-          .in('status', ['waiting', 'attending'])
+          .in('status', ['waiting', 'arrived', 'attending'])
           .gte('date_time', `${todayStr}T00:00:00`)
           .lte('date_time', `${todayStr}T23:59:59`)
       ]);
 
       if (stData) {
         const liveQueueByPro: Record<string, { attending: boolean; count: number }> = {};
+        const nowMs = Date.now();
         (todayActiveApts || []).forEach((a: any) => {
           if (!a.staff_id) return;
+          if (isAppointmentOverdueNoShow({ status: a.status, date_time: a.date_time }, nowMs)) return;
           if (!liveQueueByPro[a.staff_id]) {
             liveQueueByPro[a.staff_id] = { attending: false, count: 0 };
           }
@@ -336,31 +361,11 @@ export const BookingFlow: React.FC<{
 
         const activeOnly = sortedServiceStaff.filter((s: any) => s.isActive);
         const inactiveOnly = sortedServiceStaff.filter((s: any) => !s.isActive);
-        const freeNowCount = activeOnly.filter((s: any) => s.isFreeNow).length;
 
-        if (sortedServiceStaff.length === 1 && activeOnly.length === 1) {
-          setDbStaff(sortedServiceStaff);
-          setSelectedPro(sortedServiceStaff[0]);
-        } else if (activeOnly.length > 1) {
-          // Put Titular & active professionals FIRST, then "Alguien disponible", then any inactive pros
-          setDbStaff([
-            ...activeOnly,
-            {
-              id: 'any',
-              name: 'Alguien disponible',
-              role: freeNowCount > 0
-                ? `${freeNowCount} libre${freeNowCount > 1 ? 's' : ''} ahora • El primero disponible`
-                : 'El primero que se desocupe',
-              isActive: true,
-              isTitular: false,
-              isFreeNow: freeNowCount > 0,
-              queueCountToday: 0,
-              isAttendingNow: false,
-            },
-            ...inactiveOnly
-          ]);
-        } else {
-          setDbStaff(sortedServiceStaff);
+        // Always require choosing a real professional (never "Alguien disponible")
+        setDbStaff([...activeOnly, ...inactiveOnly]);
+        if (activeOnly.length === 1) {
+          setSelectedPro(activeOnly[0]);
         }
       }
       setIsCatalogLoading(false);
@@ -376,14 +381,17 @@ export const BookingFlow: React.FC<{
 
       const { data } = await supabase
         .from('appointments')
-        .select('date_time, staff_id, station_id, services(duration_minutes, capacity)')
+        .select('date_time, status, staff_id, station_id, services(duration_minutes, capacity)')
         .eq('tenant_id', tenantId)
         .in('status', ['pending', 'waiting', 'attending', 'arrived'])
         .gte('date_time', startOfDay.toISOString())
         .lte('date_time', endOfDay.toISOString());
       
       if (data) {
-        setDayAppointments(data);
+        const nowMs = Date.now();
+        setDayAppointments(
+          data.filter((a: any) => !isAppointmentOverdueNoShow({ status: a.status, date_time: a.date_time }, nowMs))
+        );
       }
     };
     fetchExisting();
@@ -403,11 +411,168 @@ export const BookingFlow: React.FC<{
   }, []);
 
   const timeFormat: TimeFormat = resolveTimeFormat(lunchBreak);
+  const allowMultiBooking = resolveAllowMultiBooking(lunchBreak);
 
   const formatSlotTime = (rawTime?: string | null) => {
     if (!rawTime) return '';
     return formatTimeDisplay(rawTime, timeFormat);
   };
+
+  const normalizeDayKey = (s: string) =>
+    (s || '').toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  const isDateOpenInSchedule = (dateStr: string) => {
+    if (!dateStr) return false;
+    if (isDateFullyBlocked(lunchBreak, dateStr)) return false;
+    if (!businessSchedule || businessSchedule.length === 0) return true;
+    const d = new Date(`${dateStr}T00:00:00`);
+    const dayNameRaw = d.toLocaleDateString('es-ES', { weekday: 'long' });
+    const daySched = businessSchedule.find((s) => normalizeDayKey(s.day) === normalizeDayKey(dayNameRaw));
+    return Boolean(!daySched || daySched.isOpen);
+  };
+
+  // Keep extraDates free of the primary selectedDate
+  React.useEffect(() => {
+    setExtraDates((prev) => prev.filter((d) => d !== selectedDate));
+  }, [selectedDate]);
+
+  // Evaluate availability of all selected extra dates for the chosen time/service/pro
+  React.useEffect(() => {
+    if (!selectedTime || !selectedService || extraDates.length === 0) {
+      setExtraDatesStatus({});
+      return;
+    }
+
+    let cancelled = false;
+    const evaluateExtraDates = async () => {
+      const initial: Record<string, 'checking' | 'available' | 'busy' | 'closed' | 'blocked'> = {};
+      extraDates.forEach((d) => { initial[d] = 'checking'; });
+      setExtraDatesStatus(initial);
+
+      const sorted = [...extraDates].sort();
+      const [minY, minM, minD] = sorted[0].split('-').map(Number);
+      const [maxY, maxM, maxD] = sorted[sorted.length - 1].split('-').map(Number);
+      const rangeStart = new Date(minY, minM - 1, minD, 0, 0, 0).toISOString();
+      const rangeEnd = new Date(maxY, maxM - 1, maxD, 23, 59, 59).toISOString();
+
+      const { data: rangeApts } = await supabase
+        .from('appointments')
+        .select('date_time, staff_id, station_id, services(duration_minutes, capacity)')
+        .eq('tenant_id', tenantId)
+        .in('status', ['pending', 'waiting', 'attending', 'arrived'])
+        .gte('date_time', rangeStart)
+        .lte('date_time', rangeEnd);
+
+      if (cancelled) return;
+
+      const [slotH, slotM] = selectedTime.split(':').map(Number);
+      const slotStartMin = slotH * 60 + slotM;
+      const slotEndMin = slotStartMin + (selectedService.duration || 30);
+      const activeProsCount = Math.max(1, dbStaff.filter((p) => p.id !== 'any' && p.isActive !== false).length);
+      const baseCapacity = selectedService.capacity || 1;
+      const maxCapacity = selectedPro?.id === 'any' ? baseCapacity * activeProsCount : baseCapacity;
+
+      const nextStatus: Record<string, 'checking' | 'available' | 'busy' | 'closed' | 'blocked'> = {};
+
+      for (const dStr of sorted) {
+        if (isDateFullyBlocked(lunchBreak, dStr) || isTimeSlotBlocked(lunchBreak, dStr, slotStartMin, slotEndMin)) {
+          nextStatus[dStr] = 'blocked';
+          continue;
+        }
+        const slotsForDay = generateTimeSlots(effectiveIntervalMinutes, dStr, businessSchedule, lunchBreak);
+        if (!slotsForDay.includes(selectedTime)) {
+          nextStatus[dStr] = 'closed';
+          continue;
+        }
+
+        const aptsForDay = (rangeApts || []).filter((apt: any) => {
+          const ad = new Date(apt.date_time);
+          const adStr = `${ad.getFullYear()}-${String(ad.getMonth() + 1).padStart(2, '0')}-${String(ad.getDate()).padStart(2, '0')}`;
+          return adStr === dStr;
+        });
+
+        const overlapping = aptsForDay.filter((apt: any) => {
+          const ad = new Date(apt.date_time);
+          const aptStart = ad.getHours() * 60 + ad.getMinutes();
+          const aptEnd = aptStart + (apt.services?.duration_minutes || 30);
+          const proMatch = selectedPro?.id === 'any' || !apt.staff_id || apt.staff_id === selectedPro?.id;
+          return proMatch && aptStart < slotEndMin && aptEnd > slotStartMin;
+        });
+
+        let stationFull = false;
+        const svcStationId = selectedService.station_id;
+        if (svcStationId && stationsMap[svcStationId] !== undefined) {
+          const stationOverlaps = aptsForDay.filter((apt: any) => {
+            if (apt.station_id !== svcStationId) return false;
+            const ad = new Date(apt.date_time);
+            const aptStart = ad.getHours() * 60 + ad.getMinutes();
+            const aptEnd = aptStart + (apt.services?.duration_minutes || 30);
+            return aptStart < slotEndMin && aptEnd > slotStartMin;
+          });
+          stationFull = stationOverlaps.length >= stationsMap[svcStationId];
+        }
+
+        nextStatus[dStr] = overlapping.length >= maxCapacity || stationFull ? 'busy' : 'available';
+      }
+
+      if (!cancelled) {
+        setExtraDatesStatus(nextStatus);
+      }
+    };
+
+    evaluateExtraDates();
+    return () => { cancelled = true; };
+  }, [extraDates, selectedTime, selectedService, selectedPro, businessSchedule, lunchBreak, tenantId, dbStaff, stationsMap, effectiveIntervalMinutes]);
+
+  const toggleExtraDate = (dateStr: string) => {
+    if (!dateStr || dateStr === selectedDate) return;
+    setExtraDates((prev) =>
+      prev.includes(dateStr) ? prev.filter((d) => d !== dateStr) : [...prev, dateStr].sort()
+    );
+  };
+
+  const addRepeatPreset = (preset: 'next_3_open' | 'rest_of_week' | 'weekly_3') => {
+    const [y, m, d] = selectedDate.split('-').map(Number);
+    const base = new Date(y, m - 1, d);
+    const toDateStr = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const candidates: string[] = [];
+
+    if (preset === 'next_3_open') {
+      const cur = new Date(base);
+      let guard = 0;
+      while (candidates.length < 3 && guard < 21) {
+        cur.setDate(cur.getDate() + 1);
+        guard++;
+        const ds = toDateStr(cur);
+        if (isDateOpenInSchedule(ds)) candidates.push(ds);
+      }
+    } else if (preset === 'rest_of_week') {
+      const cur = new Date(base);
+      // Remaining open days up to Sunday of the current week (max 6 days ahead)
+      for (let i = 1; i <= 6; i++) {
+        cur.setDate(cur.getDate() + 1);
+        const ds = toDateStr(cur);
+        if (isDateOpenInSchedule(ds)) candidates.push(ds);
+        if (cur.getDay() === 0) break;
+      }
+    } else if (preset === 'weekly_3') {
+      for (let w = 1; w <= 3; w++) {
+        const cur = new Date(base);
+        cur.setDate(cur.getDate() + w * 7);
+        const ds = toDateStr(cur);
+        if (isDateOpenInSchedule(ds)) candidates.push(ds);
+      }
+    }
+
+    if (candidates.length > 0) {
+      setShowRepeatPanel(true);
+      setExtraDates((prev) => Array.from(new Set([...prev, ...candidates])).filter((x) => x !== selectedDate).sort());
+    }
+  };
+
+  const validExtraDates = allowMultiBooking ? extraDates.filter((d) => extraDatesStatus[d] === 'available') : [];
+  const totalBookingsToCreate = 1 + validExtraDates.length;
 
   const handleConfirm = async () => {
     console.log("INTENTO DE CONFIRMACIÓN - Step:", step, "Time:", selectedTime, "IsTransitioning:", isTransitioning);
@@ -441,6 +606,12 @@ export const BookingFlow: React.FC<{
       }
     }
 
+    if (!selectedPro || selectedPro.id === 'any') {
+      alert("Por favor, selecciona un profesional específico para tu cita.");
+      setStep(2);
+      return;
+    }
+
     if (!selectedTime) {
       alert("Por favor, selecciona un horario válido.");
       setStep(3);
@@ -449,53 +620,65 @@ export const BookingFlow: React.FC<{
     setIsLoading(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      
+
+      const datesToBook = allowMultiBooking
+        ? Array.from(new Set([selectedDate, ...validExtraDates])).sort()
+        : [selectedDate];
+
+      // Check existing active appointments for this client
       if (session?.user) {
         const { data: existingApps } = await supabase
           .from('appointments')
-          .select('id, date_time')
+          .select('id, date_time, status')
           .eq('tenant_id', tenantId)
           .eq('client_user_id', session.user.id)
           .in('status', ['pending', 'waiting', 'attending', 'arrived']);
-        
-        if (existingApps && existingApps.length > 0) {
-          const aptDateObj = new Date(`${selectedDate}T${selectedTime}:00`);
-          const now = new Date();
-          const msIn7Days = 7 * 24 * 60 * 60 * 1000;
-          
-          const isAttemptingShortTerm = (aptDateObj.getTime() - now.getTime()) <= msIn7Days;
-          
-          let hasShortTerm = false;
-          let hasLongTerm = false;
-          
-          for (const a of existingApps) {
-            const exDate = new Date(a.date_time);
-            if ((exDate.getTime() - now.getTime()) <= msIn7Days) {
-              hasShortTerm = true;
-            } else {
-              hasLongTerm = true;
+
+        const activeNonOverdueApps = (existingApps || []).filter(
+          (a) => !isAppointmentOverdueNoShow({ status: a.status, date_time: a.date_time })
+        );
+
+        if (activeNonOverdueApps.length > 0) {
+          if (!allowMultiBooking) {
+            const aptDateObj = new Date(`${selectedDate}T${selectedTime}:00`);
+            const now = new Date();
+            const msIn7Days = 7 * 24 * 60 * 60 * 1000;
+            const isAttemptingShortTerm = (aptDateObj.getTime() - now.getTime()) <= msIn7Days;
+            let hasShortTerm = false;
+            let hasLongTerm = false;
+            for (const a of activeNonOverdueApps) {
+              const exDate = new Date(a.date_time);
+              if ((exDate.getTime() - now.getTime()) <= msIn7Days) hasShortTerm = true;
+              else hasLongTerm = true;
+            }
+            if (isAttemptingShortTerm && hasShortTerm) {
+              alert("Ya tienes un turno programado para esta semana. Este negocio solo permite 1 cita activa de corto plazo a la vez.");
+              setIsLoading(false);
+              return;
+            }
+            if (!isAttemptingShortTerm && hasLongTerm) {
+              alert("Ya tienes una cita programada a futuro. Este negocio no tiene habilitadas las múltiples citas futuras.");
+              setIsLoading(false);
+              return;
+            }
+          } else {
+            const existingKeys = new Set(
+              activeNonOverdueApps.map((a) => {
+                const d = new Date(a.date_time);
+                return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+              })
+            );
+            const duplicateDates = datesToBook.filter((dStr) => existingKeys.has(`${dStr}T${selectedTime}`));
+            if (duplicateDates.length === datesToBook.length) {
+              alert("Ya tienes una cita agendada exactamente en esa misma fecha y hora.");
+              setIsLoading(false);
+              return;
             }
           }
-          
-          if (isAttemptingShortTerm && hasShortTerm) {
-            alert("Ya tienes un turno programado para esta semana. No puedes agendar múltiples citas de corto plazo bajo el mismo perfil de usuario.");
-            setIsLoading(false);
-            return;
-          }
-          
-          if (!isAttemptingShortTerm && hasLongTerm) {
-            alert("Ya tienes una cita programada a futuro (más de 1 semana). No puedes agendar múltiples reservas de larga distancia simultáneamente.");
-            setIsLoading(false);
-            return;
-          }
         }
-
       }
 
       if (selectedService && selectedTime) {
-        // Use local ISO format: YYYY-MM-DDTHH:mm:00
-        const aptDate = new Date(`${selectedDate}T${selectedTime}:00`);
-
         const allUploadedFiles: OrderFileAttachment[] = Object.values(uploadedFilesByField).flat();
         const allSharedLocations: OrderLocationPin[] = Object.values(locationsByField);
         const fieldLabelsMap: Record<string, string> = {};
@@ -503,35 +686,56 @@ export const BookingFlow: React.FC<{
           fieldLabelsMap[f.id] = f.label;
         });
 
-        // 2. Insert the appointment
-        const { data, error } = await supabase.from('appointments').insert({
-          tenant_id: tenantId,
-          client_name: `${clientName} (${selectedService.name})`,
-          service_id: selectedService.id,
-          date_time: aptDate.toISOString(),
-          status: requireConfirmation ? 'pending' : 'waiting',
-          staff_id: selectedPro?.id !== 'any' ? selectedPro?.id : null,
-          client_user_id: session?.user?.id || null,
-          session_id: sessionId,
-          station_id: selectedService.station_id || null,
-          custom_form_responses: {
-            ...formResponses,
-            _time_mode: timePreference,
-            _field_labels: fieldLabelsMap,
-            ...(allUploadedFiles.length > 0 ? { _files: allUploadedFiles } : {}),
-            ...(allSharedLocations.length > 0 ? { _locations: allSharedLocations } : {})
+        const baseCustomResponses = {
+          ...formResponses,
+          _time_mode: timePreference,
+          _field_labels: fieldLabelsMap,
+          ...(allUploadedFiles.length > 0 ? { _files: allUploadedFiles } : {}),
+          ...(allSharedLocations.length > 0 ? { _locations: allSharedLocations } : {}),
+          ...(datesToBook.length > 1 ? { _replicated_group_size: datesToBook.length } : {}),
+        };
+
+        const rowsToInsert = datesToBook.map((dStr) => {
+          const aptDate = new Date(`${dStr}T${selectedTime}:00`);
+          return {
+            tenant_id: tenantId,
+            client_name: `${clientName} (${selectedService.name})`,
+            service_id: selectedService.id,
+            date_time: aptDate.toISOString(),
+            status: requireConfirmation ? 'pending' : 'waiting',
+            staff_id: selectedPro?.id !== 'any' ? selectedPro?.id : null,
+            client_user_id: session?.user?.id || null,
+            session_id: sessionId,
+            station_id: selectedService.station_id || null,
+            custom_form_responses: baseCustomResponses,
+          };
+        });
+
+        const { data: insertedRows, error } = await supabase
+          .from('appointments')
+          .insert(rowsToInsert)
+          .select('id, date_time');
+
+        if (error) throw error;
+
+        if (insertedRows && insertedRows.length > 0) {
+          const sortedInserted = [...insertedRows].sort(
+            (a, b) => new Date(a.date_time).getTime() - new Date(b.date_time).getTime()
+          );
+          const primaryApt = sortedInserted[0];
+          console.log("CITA(S) CREADA(S) EXITOSAMENTE - Total:", sortedInserted.length, "Primary ID:", primaryApt.id);
+
+          // Only overwrite the active live-queue ID if none is stored or the newly created one is today/sooner
+          const existingActiveId = localStorage.getItem(`myturn_active_appointment_id_${tenantId}`);
+          if (!existingActiveId || datesToBook.includes(getTodayStr())) {
+            localStorage.setItem(`myturn_active_appointment_id_${tenantId}`, primaryApt.id);
           }
-        }).select('id').single();
 
-        if (data?.id) {
-          console.log("CITA CREADA EXITOSAMENTE - ID:", data.id);
-          localStorage.setItem(`myturn_active_appointment_id_${tenantId}`, data.id);
-
-          // Link uploaded temporary files (24h TTL) to this appointment
+          // Link uploaded temporary files (24h TTL) to the primary appointment
           if (allUploadedFiles.length > 0) {
             await linkAttachmentsToAppointment(
               allUploadedFiles.map((f) => f.path),
-              data.id
+              primaryApt.id
             );
           }
 
@@ -541,8 +745,12 @@ export const BookingFlow: React.FC<{
             .map((f) => `• ${f.label}: ${formResponses[f.id].trim()}`);
 
           if (filledTextLines.length > 0 || allUploadedFiles.length > 0 || allSharedLocations.length > 0) {
+            const datesSummary =
+              datesToBook.length > 1
+                ? `${datesToBook.length} días (${datesToBook.join(', ')}) a las ${formatSlotTime(selectedTime)}`
+                : `${selectedDate} ${formatSlotTime(selectedTime)}`;
             const chatParts: string[] = [
-              `📋 Nuevo pedido: ${selectedService.name} (${selectedDate} ${formatSlotTime(selectedTime)})`,
+              `📋 Nuevo pedido: ${selectedService.name} (${datesSummary})`,
               ...filledTextLines,
               ...allSharedLocations.map((loc) => encodeChatLocationToken(loc)),
               ...allUploadedFiles.map((att) => encodeChatFileToken(att)),
@@ -562,6 +770,7 @@ export const BookingFlow: React.FC<{
             }
           }
 
+          setConfirmedDates(datesToBook);
           setStep(6);
         } else {
           throw new Error("No se pudo generar el turno.");
@@ -606,14 +815,30 @@ export const BookingFlow: React.FC<{
     if (!selectedTime || !selectedService) return;
     try {
       const [startH, startM] = selectedTime.split(':').map(Number);
-      const [year, month, day] = selectedDate.split('-').map(Number);
-      const start = new Date(year, month - 1, day, startH, startM, 0);
       const durationMin = selectedService.duration || 30;
-      const end = new Date(start.getTime() + durationMin * 60000);
+      const datesForIcs = confirmedDates.length > 0 ? confirmedDates : [selectedDate];
 
       const pad = (n: number) => String(n).padStart(2, '0');
       const formatIcs = (d: Date) => 
         `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
+
+      const eventBlocks = datesForIcs.flatMap((dStr, idx) => {
+        const [year, month, day] = dStr.split('-').map(Number);
+        const start = new Date(year, month - 1, day, startH, startM, 0);
+        const end = new Date(start.getTime() + durationMin * 60000);
+        return [
+          'BEGIN:VEVENT',
+          `UID:myturn-${Date.now()}-${idx}@myturn.app`,
+          `DTSTAMP:${formatIcs(new Date())}`,
+          `DTSTART:${formatIcs(start)}`,
+          `DTEND:${formatIcs(end)}`,
+          `SUMMARY:Cita: ${selectedService.name} - ${businessInfo.name}`,
+          `DESCRIPTION:Cita confirmada para ${selectedService.name}. Profesional: ${selectedPro?.name || 'Asignado'}. Precio: ${formatServicePrice(selectedService.price, selectedService.priceMax)}`,
+          `LOCATION:${businessInfo.address || ''}`,
+          'STATUS:CONFIRMED',
+          'END:VEVENT',
+        ];
+      });
 
       const ics = [
         'BEGIN:VCALENDAR',
@@ -621,16 +846,7 @@ export const BookingFlow: React.FC<{
         'PRODID:-//Mi Turno//Cita//ES',
         'CALSCALE:GREGORIAN',
         'METHOD:PUBLISH',
-        'BEGIN:VEVENT',
-        `UID:myturn-${Date.now()}@myturn.app`,
-        `DTSTAMP:${formatIcs(new Date())}`,
-        `DTSTART:${formatIcs(start)}`,
-        `DTEND:${formatIcs(end)}`,
-        `SUMMARY:Cita: ${selectedService.name} - ${businessInfo.name}`,
-        `DESCRIPTION:Cita confirmada para ${selectedService.name}. Profesional: ${selectedPro?.name || 'Asignado'}. Precio: ${formatServicePrice(selectedService.price, selectedService.priceMax)}`,
-        `LOCATION:${businessInfo.address || ''}`,
-        'STATUS:CONFIRMED',
-        'END:VEVENT',
+        ...eventBlocks,
         'END:VCALENDAR'
       ].join('\r\n');
 
@@ -896,11 +1112,11 @@ export const BookingFlow: React.FC<{
                     const dateStr = `${y}-${m}-${dStr}`;
                     const isSelected = selectedDate === dateStr;
                     
-                    // CHECK IF DAY IS CLOSED IN SCHEDULE
+                    // CHECK IF DAY IS CLOSED IN SCHEDULE OR BLOCKED BY OWNER
                     const dayNameRaw = date.toLocaleDateString('es-ES', { weekday: 'long' });
-                    const dayName = dayNameRaw.charAt(0).toUpperCase() + dayNameRaw.slice(1);
-                    const scheduleDay = businessSchedule.find(s => s.day === dayName);
-                    const isClosed = scheduleDay && !scheduleDay.isOpen;
+                    const scheduleDay = businessSchedule.find(s => normalizeDayKey(s.day) === normalizeDayKey(dayNameRaw));
+                    const isDayBlocked = Boolean(isDateFullyBlocked(lunchBreak, dateStr));
+                    const isClosed = (scheduleDay && !scheduleDay.isOpen) || isDayBlocked;
 
                     return (
                       <button
@@ -922,7 +1138,7 @@ export const BookingFlow: React.FC<{
                           opacity: isClosed ? 0.6 : 1
                         }}
                       >
-                        <span style={{ fontSize: '0.6rem', fontWeight: 800 }}>{isClosed ? 'CERRADO' : offset === 0 ? 'HOY' : date.toLocaleDateString('es-ES', { weekday: 'short' }).toUpperCase()}</span>
+                        <span style={{ fontSize: '0.6rem', fontWeight: 800 }}>{isDayBlocked ? 'BLOQ.' : isClosed ? 'CERRADO' : offset === 0 ? 'HOY' : date.toLocaleDateString('es-ES', { weekday: 'short' }).toUpperCase()}</span>
                         <span style={{ fontSize: '1rem', fontWeight: 800 }}>{date.getDate()}</span>
                       </button>
                     );
@@ -949,7 +1165,56 @@ export const BookingFlow: React.FC<{
                   </span>
                 </div>
 
-                {timeSlots.length === 0 && currentDayCutoff ? (
+                {(() => {
+                  const fullDayBlock = isDateFullyBlocked(lunchBreak, selectedDate);
+                  if (fullDayBlock) {
+                    return (
+                      <div style={{
+                        padding: '1.25rem',
+                        background: 'rgba(239,68,68,0.07)',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid rgba(239,68,68,0.3)',
+                        textAlign: 'center',
+                        fontSize: '0.82rem',
+                        color: '#fca5a5',
+                      }}>
+                        <div style={{ fontWeight: 900, marginBottom: '0.25rem', color: '#f87171' }}>
+                          ⛔ Día bloqueado por el negocio
+                        </div>
+                        <div>
+                          {fullDayBlock.reason
+                            ? `Motivo: ${fullDayBlock.reason}. Selecciona otra fecha arriba.`
+                            : 'No se reciben citas este día. Prueba seleccionando otra fecha arriba.'}
+                        </div>
+                      </div>
+                    );
+                  }
+                  const partialBlocks = getBlockedSlotsForDate(lunchBreak, selectedDate).filter((b) => !b.allDay && b.start && b.end);
+                  return partialBlocks.length > 0 ? (
+                    <div style={{
+                      marginBottom: '0.7rem',
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: '10px',
+                      background: 'rgba(245,158,11,0.08)',
+                      border: '1px solid rgba(245,158,11,0.32)',
+                      fontSize: '0.73rem',
+                      color: '#fde68a',
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '0.45rem',
+                    }}>
+                      <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--primary)' }} />
+                      <span>
+                        <strong>Horario restringido hoy:</strong> bloqueado{' '}
+                        {partialBlocks
+                          .map((b) => `de ${formatSlotTime(b.start)} a ${formatSlotTime(b.end)}${b.reason ? ` (${b.reason})` : ''}`)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                  ) : null;
+                })()}
+
+                {isDateFullyBlocked(lunchBreak, selectedDate) ? null : timeSlots.length === 0 && currentDayCutoff ? (
                   <div className="animate-scale-in" style={{ 
                     padding: '1.5rem', 
                     background: 'rgba(239,68,68,0.05)', 
@@ -996,7 +1261,7 @@ export const BookingFlow: React.FC<{
                       const aptDuration = apt.services?.duration_minutes || 30;
                       const aptEndMin = aptStartMin + aptDuration;
 
-                      const proMatch = selectedPro?.id === 'any' || !apt.staff_id || apt.staff_id === selectedPro?.id;
+                      const proMatch = selectedPro?.id ? apt.staff_id === selectedPro.id : true;
                       if (!proMatch) return false;
 
                       return aptStartMin < slotEndMin && aptEndMin > slotStartMin;
@@ -1401,6 +1666,270 @@ export const BookingFlow: React.FC<{
                   </button>
                 </div>
               </div>
+
+              {/* Replicate turn across multiple days (only when enabled by business owner) */}
+              {allowMultiBooking && (
+              <div
+                style={{
+                  textAlign: 'left',
+                  marginBottom: '1.25rem',
+                  padding: '0.95rem',
+                  borderRadius: 'var(--radius-md)',
+                  background: extraDates.length > 0 ? 'rgba(245,158,11,0.07)' : 'rgba(255,255,255,0.025)',
+                  border: extraDates.length > 0 ? '1px solid rgba(245,158,11,0.45)' : '1px solid var(--border)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowRepeatPanel((v) => !v)}
+                  style={{
+                    width: '100%',
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.6rem',
+                    color: 'var(--text)',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', minWidth: 0 }}>
+                    <div
+                      style={{
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: '10px',
+                        background: 'rgba(245,158,11,0.16)',
+                        color: 'var(--primary)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Repeat size={16} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.84rem', fontWeight: 800 }}>
+                        Replicar este turno en más días
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                        {validExtraDates.length > 0
+                          ? `Se agendarán ${totalBookingsToCreate} citas a las ${formatSlotTime(selectedTime)}`
+                          : 'Agenda el mismo horario varios días de una sola vez'}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 900,
+                      padding: '0.24rem 0.6rem',
+                      borderRadius: '999px',
+                      background: extraDates.length > 0 ? 'var(--primary)' : 'rgba(255,255,255,0.08)',
+                      color: extraDates.length > 0 ? '#000' : 'var(--text)',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {extraDates.length > 0 ? `+${extraDates.length} día${extraDates.length > 1 ? 's' : ''}` : showRepeatPanel ? 'Ocultar' : '+ Agregar'}
+                  </span>
+                </button>
+
+                {showRepeatPanel && (
+                  <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px dashed var(--border)', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    {/* Quick Presets */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => addRepeatPreset('next_3_open')}
+                        style={{
+                          padding: '0.32rem 0.6rem',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(245,158,11,0.4)',
+                          background: 'rgba(245,158,11,0.1)',
+                          color: 'var(--primary)',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        + 3 días seguidos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addRepeatPreset('rest_of_week')}
+                        style={{
+                          padding: '0.32rem 0.6rem',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(245,158,11,0.4)',
+                          background: 'rgba(245,158,11,0.1)',
+                          color: 'var(--primary)',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        + Resto de semana
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addRepeatPreset('weekly_3')}
+                        style={{
+                          padding: '0.32rem 0.6rem',
+                          borderRadius: '999px',
+                          border: '1px solid rgba(16,185,129,0.4)',
+                          background: 'rgba(16,185,129,0.1)',
+                          color: '#34d399',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        + Mismo día (3 semanas)
+                      </button>
+                      {extraDates.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setExtraDates([])}
+                          style={{
+                            padding: '0.32rem 0.6rem',
+                            borderRadius: '999px',
+                            border: '1px solid rgba(239,68,68,0.35)',
+                            background: 'rgba(239,68,68,0.08)',
+                            color: '#f87171',
+                            fontSize: '0.7rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Multi-day quick picker (next 21 days) */}
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                          Toca los días adicionales
+                        </span>
+                        <label style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--primary)', cursor: 'pointer' }}>
+                          <Plus size={12} /> Otra fecha
+                          <input
+                            type="date"
+                            min={getTodayStr()}
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value && e.target.value !== selectedDate) {
+                                toggleExtraDate(e.target.value);
+                              }
+                            }}
+                            style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+                          />
+                        </label>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.38rem', overflowX: 'auto', paddingBottom: '0.35rem', scrollbarWidth: 'none' }}>
+                        {Array.from({ length: 21 }, (_, idx) => idx + 1).map((offset) => {
+                          const [by, bm, bd] = selectedDate.split('-').map(Number);
+                          const dt = new Date(by, bm - 1, bd + offset);
+                          const ds = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+                          const open = isDateOpenInSchedule(ds);
+                          const picked = extraDates.includes(ds);
+                          return (
+                            <button
+                              key={ds}
+                              type="button"
+                              disabled={!open}
+                              onClick={() => toggleExtraDate(ds)}
+                              style={{
+                                minWidth: '50px',
+                                padding: '0.38rem 0.25rem',
+                                borderRadius: '10px',
+                                border: picked ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                                background: picked ? 'var(--primary)' : open ? 'var(--background)' : 'rgba(239,68,68,0.05)',
+                                color: picked ? '#000' : open ? 'var(--text)' : '#ef4444',
+                                opacity: open ? 1 : 0.45,
+                                cursor: open ? 'pointer' : 'not-allowed',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <span style={{ fontSize: '0.56rem', fontWeight: 800, textTransform: 'uppercase' }}>
+                                {dt.toLocaleDateString('es-ES', { weekday: 'short' })}
+                              </span>
+                              <span style={{ fontSize: '0.88rem', fontWeight: 900 }}>{dt.getDate()}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Selected extra dates with live availability status */}
+                    {extraDates.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                        {extraDates.map((dStr) => {
+                          const st = extraDatesStatus[dStr] || 'checking';
+                          const [dy, dm, dd] = dStr.split('-').map(Number);
+                          const label = new Date(dy, dm - 1, dd).toLocaleDateString('es-ES', {
+                            weekday: 'short',
+                            day: 'numeric',
+                            month: 'short',
+                          });
+                          const isOk = st === 'available';
+                          const statusLabel =
+                            st === 'checking'
+                              ? 'Verificando...'
+                              : st === 'available'
+                              ? `✓ Disponible (${formatSlotTime(selectedTime)})`
+                              : st === 'busy'
+                              ? '⚠ Ocupado a esa hora (no se agendará)'
+                              : st === 'blocked'
+                              ? '⛔ Bloqueado (no se agendará)'
+                              : 'Cerrado (no se agendará)';
+                          return (
+                            <div
+                              key={dStr}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '0.5rem',
+                                padding: '0.45rem 0.65rem',
+                                borderRadius: '9px',
+                                background: isOk ? 'rgba(16,185,129,0.09)' : st === 'checking' ? 'rgba(255,255,255,0.04)' : 'rgba(239,68,68,0.09)',
+                                border: `1px solid ${isOk ? 'rgba(16,185,129,0.35)' : st === 'checking' ? 'var(--border)' : 'rgba(239,68,68,0.35)'}`,
+                                fontSize: '0.74rem',
+                              }}
+                            >
+                              <div>
+                                <span style={{ fontWeight: 800, textTransform: 'capitalize', color: 'var(--text)' }}>{label}</span>
+                                <span style={{ marginLeft: '0.45rem', fontWeight: 700, color: isOk ? '#34d399' : st === 'checking' ? 'var(--text-muted)' : '#fca5a5', fontSize: '0.68rem' }}>
+                                  {statusLabel}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => toggleExtraDate(dStr)}
+                                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '0.1rem' }}
+                                title="Quitar día"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              )}
               <div style={{ textAlign: 'left', marginBottom: '1.5rem' }}>
                 <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem', textTransform: 'uppercase' }}>TU NOMBRE</label>
                 <input 
@@ -1678,11 +2207,46 @@ export const BookingFlow: React.FC<{
               }}>
                 <CheckCircle2 size={40} />
               </div>
-              <h4 style={{ fontSize: '1.5rem', fontWeight: 900, marginBottom: '0.5rem' }}>¡Turno Confirmado!</h4>
-              <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem' }}>Tu cita ha sido registrada exitosamente.</p>
+              <h4 style={{ fontSize: '1.5rem', fontWeight: 900, marginBottom: '0.5rem' }}>
+                {confirmedDates.length > 1 ? `¡${confirmedDates.length} Turnos Confirmados!` : '¡Turno Confirmado!'}
+              </h4>
+              <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem' }}>
+                {confirmedDates.length > 1
+                  ? 'Todas tus citas replicadas fueron registradas exitosamente.'
+                  : 'Tu cita ha sido registrada exitosamente.'}
+              </p>
               
               <div style={{ padding: '1.5rem', background: 'var(--background)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--success)', display: 'inline-block', width: '100%' }}>
-                {selectedDate === getTodayStr() ? (
+                {confirmedDates.length > 1 ? (
+                  <>
+                    <p style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--success)', textTransform: 'uppercase', marginBottom: '0.6rem' }}>
+                      {confirmedDates.length} Citas Programadas · {formatSlotTime(selectedTime)}
+                    </p>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', justifyContent: 'center' }}>
+                      {confirmedDates.map((dStr) => {
+                        const [y, m, d] = dStr.split('-').map(Number);
+                        const lbl = new Date(y, m - 1, d).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+                        return (
+                          <span
+                            key={dStr}
+                            style={{
+                              padding: '0.32rem 0.65rem',
+                              borderRadius: '999px',
+                              background: 'rgba(16,185,129,0.14)',
+                              border: '1px solid rgba(16,185,129,0.4)',
+                              color: '#34d399',
+                              fontSize: '0.78rem',
+                              fontWeight: 800,
+                              textTransform: 'capitalize',
+                            }}
+                          >
+                            ✓ {lbl}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : selectedDate === getTodayStr() ? (
                   <>
                     <p style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--success)', textTransform: 'uppercase', marginBottom: '0.5rem' }}>Tu Posición en Cola</p>
                     <p style={{ fontSize: '3rem', fontWeight: 900, color: 'var(--text)', margin: 0 }}>#{queueInfo.nextTurn}</p>
@@ -1746,7 +2310,11 @@ export const BookingFlow: React.FC<{
               onClick={handleConfirm}
               disabled={isLoading}
             >
-              {isLoading ? 'Confirmando...' : 'Confirmar Reservación'}
+              {isLoading
+                ? 'Confirmando...'
+                : totalBookingsToCreate > 1
+                ? `Confirmar ${totalBookingsToCreate} Reservaciones`
+                : 'Confirmar Reservación'}
             </button>
           ) : step === 3 && selectedTime ? (
              <button 

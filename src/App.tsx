@@ -80,8 +80,12 @@ function App() {
   });
 
   const [loading, setLoading] = useState(true);
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
-  const [showInstallBanner, setShowInstallBanner] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<any>(() =>
+    typeof window !== 'undefined' ? (window as any).__deferredInstallPrompt || null : null
+  );
+  const [showInstallBanner, setShowInstallBanner] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? Boolean((window as any).__deferredInstallPrompt) : false
+  );
   const [showInstallGuideModal, setShowInstallGuideModal] = useState(false);
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
   const [user, setUser] = useState<any>(null);
@@ -110,26 +114,42 @@ function App() {
 
   const isSmallScreen = windowWidth < 480;
 
-  // PWA Install prompt capture
+  // PWA Install prompt capture (supports both early head capture and runtime events)
   useEffect(() => {
+    if ((window as any).__deferredInstallPrompt) {
+      setInstallPrompt((window as any).__deferredInstallPrompt);
+      setShowInstallBanner(true);
+    }
     const handler = (e: any) => {
       e.preventDefault();
+      (window as any).__deferredInstallPrompt = e;
       setInstallPrompt(e);
       setShowInstallBanner(true);
     };
+    const onInstalled = () => {
+      (window as any).__deferredInstallPrompt = null;
+      setInstallPrompt(null);
+      setShowInstallBanner(false);
+    };
     window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handler);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
   }, []);
 
   const handleInstall = async () => {
-    if (!installPrompt) {
+    const activePrompt = installPrompt || (window as any).__deferredInstallPrompt;
+    if (!activePrompt) {
       setShowInstallGuideModal(true);
       setIsMenuOpen(false);
       return;
     }
-    installPrompt.prompt();
-    const { outcome } = await installPrompt.userChoice;
+    activePrompt.prompt();
+    const { outcome } = await activePrompt.userChoice;
     if (outcome === 'accepted') {
+      (window as any).__deferredInstallPrompt = null;
       setInstallPrompt(null);
       setShowInstallBanner(false);
     }

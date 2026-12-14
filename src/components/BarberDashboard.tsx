@@ -17,7 +17,7 @@ import { PricingPlans } from './PricingPlans';
 import { BankAccountsSharePanel } from './BankAccountsSharePanel';
 import { ChatMessageContent } from './ChatMessageContent';
 import { TimeInputPicker } from './TimeInputPicker';
-import { TimeFormat, formatTimeDisplay, resolveTimeFormat } from '../lib/scheduleUtils';
+import { TimeFormat, formatTimeDisplay, isAppointmentOverdueNoShow, isDateFullyBlocked, isTimeSlotBlocked, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import {
@@ -41,7 +41,7 @@ interface Appointment {
   service: string;
   time: string;
   date: string; // YYYY-MM-DD
-  status: 'pending' | 'waiting' | 'attending' | 'finished' | 'cancelled';
+  status: 'pending' | 'waiting' | 'attending' | 'finished' | 'cancelled' | 'reschedule_pending';
   arrived?: boolean;
   staffId?: string;
   sessionId?: string;
@@ -431,6 +431,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   const [userEmail, setUserEmail] = useState('');
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>('all');
+  const [financeStaffFilter, setFinanceStaffFilter] = useState<string>('all_allowed');
   const [staffProfileForm, setStaffProfileForm] = useState<{ name: string; role: string }>({ name: '', role: '' });
   const [savingStaffProfile, setSavingStaffProfile] = useState(false);
   const [uploadingStaffSelfPhoto, setUploadingStaffSelfPhoto] = useState(false);
@@ -446,6 +447,9 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   const [isOpen, setIsOpen] = useState<boolean | null>(null);
   const [closingTime, setClosingTime] = useState('20:00');
   const [weeksSchedule, setWeeksSchedule] = useState<{day: string, isOpen: boolean, hours: string}[]>([]);
+  const [tenantLunchBreak, setTenantLunchBreak] = useState<any>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const overdueSyncedIdsRef = React.useRef<Set<string>>(new Set());
   const [timeFormat, setTimeFormat] = useState<TimeFormat>('12h');
   const [showPricingModal, setShowPricingModal] = useState(false);
   const [lastAutoCloseDate, setLastAutoCloseDate] = useState<string | null>(null);
@@ -654,6 +658,46 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     return () => { supabase.removeChannel(channel); };
   }, [tenantId, alarmEnabled, alarmAudio]);
 
+  // Tick every 15 seconds so overdue no-show turns automatically move out of active queue
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Automatically persist today's overdue unarrived 'waiting' turns as 'reschedule_pending'
+  useEffect(() => {
+    if (!tenantId || appointments.length === 0) return;
+    const todayStr = getTodayStr();
+    const newlyOverdue = appointments.filter(
+      (a) =>
+        a.date === todayStr &&
+        a.status === 'waiting' &&
+        !a.arrived &&
+        !overdueSyncedIdsRef.current.has(a.id) &&
+        isAppointmentOverdueNoShow(a, nowTick)
+    );
+    if (newlyOverdue.length === 0) return;
+
+    const ids = newlyOverdue.map((a) => a.id);
+    ids.forEach((id) => overdueSyncedIdsRef.current.add(id));
+
+    setAppointments((prev) =>
+      prev.map((a) => (ids.includes(a.id) ? { ...a, status: 'reschedule_pending' } : a))
+    );
+
+    supabase
+      .from('appointments')
+      .update({ status: 'reschedule_pending' })
+      .in('id', ids)
+      .eq('status', 'waiting')
+      .then(({ error }) => {
+        if (error) {
+          ids.forEach((id) => overdueSyncedIdsRef.current.delete(id));
+          console.warn('No se pudo mover turnos vencidos a pendiente:', error.message);
+        }
+      });
+  }, [appointments, nowTick, tenantId]);
+
   // 1. Resolve Tenant Identity (Only once on mount — server-verified, never trusts localStorage for non-admins)
   useEffect(() => {
     const resolveIdentity = async () => {
@@ -819,13 +863,60 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
         (userEmail && s.email && s.email.toLowerCase() === userEmail.toLowerCase())
     ) || null;
 
+  // Chair-rental professionals are strictly private: owner/receptionist/other staff NEVER see their queue, calendar or finances
+  const chairRentalStaffIds = new Set(
+    serviceStaff.filter((s) => s.compensationType === 'chair_rental').map((s) => s.id)
+  );
+  const visibleServiceStaff = isStaffPro
+    ? (currentStaffMember ? [currentStaffMember] : [])
+    : serviceStaff.filter(
+        (s) => s.compensationType !== 'chair_rental' || (currentStaffMember && s.id === currentStaffMember.id)
+      );
+  const titularVisibleId =
+    (currentStaffMember && visibleServiceStaff.some((s) => s.id === currentStaffMember.id)
+      ? currentStaffMember.id
+      : visibleServiceStaff[0]?.id) || null;
+
+  const canViewStaffRecords = (staffId?: string | null) => {
+    if (isStaffPro) {
+      return Boolean(currentStaffMember && staffId === currentStaffMember.id);
+    }
+    if (staffId && chairRentalStaffIds.has(staffId) && (!currentStaffMember || staffId !== currentStaffMember.id)) {
+      return false;
+    }
+    return true;
+  };
+
+  const matchesActiveStaffFilter = (staffId?: string | null, filterId: string = selectedStaffFilter) => {
+    if (!canViewStaffRecords(staffId)) return false;
+    if (isStaffPro) return Boolean(currentStaffMember && staffId === currentStaffMember.id);
+    if (!filterId || filterId === 'all') return true;
+    if (staffId === filterId) return true;
+    // Keep legacy unassigned appointments visible ONLY on the owner's primary (titular) tab so nothing is lost
+    if (!staffId && titularVisibleId && filterId === titularVisibleId) return true;
+    return false;
+  };
+
   useEffect(() => {
     if (isStaffPro && currentStaffMember) {
       setSelectedStaffFilter(currentStaffMember.id);
+      setFinanceStaffFilter(currentStaffMember.id);
       setNewClient((prev) => ({ ...prev, staffId: currentStaffMember.id }));
       setScheduleData((prev) => ({ ...prev, staffId: currentStaffMember.id }));
+      return;
     }
-  }, [isStaffPro, currentStaffMember?.id]);
+    if (!isStaffPro && visibleServiceStaff.length > 0) {
+      const isCurrentSelectionValid = visibleServiceStaff.some((s) => s.id === selectedStaffFilter);
+      if (!isCurrentSelectionValid && titularVisibleId) {
+        setSelectedStaffFilter(titularVisibleId);
+        setNewClient((prev) => ({ ...prev, staffId: prev.staffId || titularVisibleId }));
+        setScheduleData((prev) => ({ ...prev, staffId: prev.staffId || titularVisibleId }));
+      }
+      if (financeStaffFilter !== 'all_allowed' && !visibleServiceStaff.some((s) => s.id === financeStaffFilter)) {
+        setFinanceStaffFilter(titularVisibleId || 'all_allowed');
+      }
+    }
+  }, [isStaffPro, currentStaffMember?.id, staff.length, titularVisibleId]);
 
   useEffect(() => {
     if (currentStaffMember) {
@@ -938,6 +1029,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             email: s.email || undefined,
             userId: s.user_id || undefined,
             accessRole: s.access_role === 'receptionist' ? 'receptionist' : 'professional',
+            compensationType: s.compensation_type === 'chair_rental' ? 'chair_rental' : 'percentage',
             isActive: s.is_active !== false
           }));
           setStaff(mappedStaff);
@@ -992,6 +1084,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
           setIsPaused(tenant.is_paused ?? false);
           setClosingTime(tenant.closing_time || '20:00');
           if (tenant.schedule) setWeeksSchedule(tenant.schedule);
+          if ((tenant as any).lunch_break !== undefined) setTenantLunchBreak((tenant as any).lunch_break);
           setTimeFormat(resolveTimeFormat((tenant as any).lunch_break));
           setLastAutoCloseDate(tenant.last_auto_close_date || null);
           setBusinessName(tenant.name);
@@ -1040,7 +1133,10 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             if (updated.is_paused !== undefined) setIsPaused(updated.is_paused);
             if (updated.closing_time) setClosingTime(updated.closing_time);
             if (updated.schedule) setWeeksSchedule(updated.schedule);
-            if (updated.lunch_break !== undefined) setTimeFormat(resolveTimeFormat(updated.lunch_break));
+            if (updated.lunch_break !== undefined) {
+              setTenantLunchBreak(updated.lunch_break);
+              setTimeFormat(resolveTimeFormat(updated.lunch_break));
+            }
             if (updated.last_auto_close_date !== undefined) setLastAutoCloseDate(updated.last_auto_close_date);
             if (updated.name) setBusinessName(updated.name);
             if (updated.logo !== undefined || updated.logo_url !== undefined) setLogoUrl(updated.logo || updated.logo_url || '');
@@ -1434,13 +1530,16 @@ const getPlanCapabilities = (planName: string) => {
     const serviceObj = dbServices.find(s => s.name === newClient.service);
     if (!serviceObj) return;
 
+    const resolvedWalkInStaffId = isStaffPro
+      ? currentStaffMember?.id || null
+      : (newClient.staffId || (selectedStaffFilter !== 'all' ? selectedStaffFilter : titularVisibleId) || null);
     const dbPayload = {
       tenant_id: tenantId,
       client_name: newClient.name,
       service_id: serviceObj.id,
       date_time: aptDate.toISOString(),
       status: 'waiting',
-      staff_id: newClient.staffId || null,
+      staff_id: resolvedWalkInStaffId,
       source: 'walkin'
     };
 
@@ -1537,13 +1636,16 @@ const getPlanCapabilities = (planName: string) => {
       const cleanPhone = scheduleData.phone.trim();
       const customFormResponses = cleanPhone ? { 'Teléfono': cleanPhone } : {};
 
+      const resolvedSchedStaffId = isStaffPro
+        ? currentStaffMember?.id || null
+        : (scheduleData.staffId || (selectedStaffFilter !== 'all' ? selectedStaffFilter : titularVisibleId) || null);
       const dbPayload = {
         tenant_id: tenantId,
         client_name: scheduleData.clientName.trim(),
         service_id: serviceObj.id,
         date_time: aptDate.toISOString(),
         status: 'waiting',
-        staff_id: scheduleData.staffId || null,
+        staff_id: resolvedSchedStaffId,
         source: 'calendar',
         admin_notes: scheduleData.adminNotes.trim() || null,
         custom_form_responses: customFormResponses
@@ -1793,8 +1895,23 @@ const getPlanCapabilities = (planName: string) => {
 
   const getFilteredApts = () => {
     if (!tenantId) return [];
+    const activeFinStaffId = isStaffPro
+      ? currentStaffMember?.id || '__none__'
+      : financeStaffFilter !== 'all_allowed'
+      ? financeStaffFilter
+      : null;
+
     return appointments.filter(a => {
       if (a.status !== 'finished') return false;
+      if (!canViewStaffRecords(a.staffId)) return false;
+      if (activeFinStaffId) {
+        if (isStaffPro) {
+          if (a.staffId !== activeFinStaffId) return false;
+        } else {
+          const isTitularMatch = !a.staffId && titularVisibleId && activeFinStaffId === titularVisibleId;
+          if (a.staffId !== activeFinStaffId && !isTitularMatch) return false;
+        }
+      }
       if (regFilterType === 'day') return a.date === regFilterValue;
       if (regFilterType === 'week') {
         const d = new Date(regFilterValue + 'T00:00:00');
@@ -1815,8 +1932,23 @@ const getPlanCapabilities = (planName: string) => {
 
   const getFilteredTxs = (type: 'ingreso' | 'egreso') => {
     if (!tenantId) return [];
+    const activeFinStaffId = isStaffPro
+      ? currentStaffMember?.id || '__none__'
+      : financeStaffFilter !== 'all_allowed'
+      ? financeStaffFilter
+      : null;
+
     return transactions.filter(t => {
       if (t.type !== type) return false;
+      if (!canViewStaffRecords(t.staffId)) return false;
+      if (activeFinStaffId) {
+        if (isStaffPro) {
+          if (t.staffId !== activeFinStaffId) return false;
+        } else {
+          const isTitularMatch = !t.staffId && titularVisibleId && activeFinStaffId === titularVisibleId;
+          if (t.staffId !== activeFinStaffId && !isTitularMatch) return false;
+        }
+      }
       if (regFilterType === 'day') return t.date === regFilterValue;
       if (regFilterType === 'week') {
         const d = new Date(regFilterValue + 'T00:00:00');
@@ -1979,9 +2111,9 @@ const getPlanCapabilities = (planName: string) => {
   const downloadAgendaReport = () => {
     if (!tenantId) return;
     const filtered = appointments.filter(a => {
-      // Exclude cancelled and finished (since finished is history/activity)
-      // They want "agenda registrada" for the month/period
+      // Exclude cancelled, finished, and any staff not visible to the current user (e.g. chair_rental)
       if (a.status === 'cancelled' || a.status === 'finished') return false;
+      if (!matchesActiveStaffFilter(a.staffId)) return false;
       if (regFilterType === 'day') return a.date === regFilterValue;
       if (regFilterType === 'week') {
         const d = new Date(regFilterValue + 'T00:00:00');
@@ -2011,7 +2143,7 @@ const getPlanCapabilities = (planName: string) => {
       `"${a.clientName}"`,
       `"${a.service}"`,
       staff.find(s => s.id === a.staffId)?.name || 'Cualquiera',
-      a.status === 'waiting' ? (a.arrived ? 'En Local' : 'Pendiente') : a.status === 'attending' ? 'Atendiendo' : a.status === 'finished' ? 'Finalizado' : 'Cancelado'
+      a.status === 'waiting' ? (a.arrived ? 'En Local' : 'Pendiente') : a.status === 'reschedule_pending' ? 'Pendiente Reubicar' : a.status === 'attending' ? 'Atendiendo' : a.status === 'finished' ? 'Finalizado' : 'Cancelado'
     ]);
 
     const csvContent = [headers, ...rows].map(e => e.join(",")).join("\n");
@@ -2148,6 +2280,7 @@ const getPlanCapabilities = (planName: string) => {
         descText += ` (Dcto ${discountPercent}%)`;
       }
 
+      const resolvedTxStaffId = selectedAptForComplete.staffId || currentStaffMember?.id || titularVisibleId || null;
       let tx: any = null;
       let { data: insertedTx, error: txError } = await supabase.from('transactions').insert({
         tenant_id: tenantId,
@@ -2157,7 +2290,7 @@ const getPlanCapabilities = (planName: string) => {
         discount_percent: discountPercent,
         type: 'ingreso',
         payment_method: paymentMethod,
-        staff_id: selectedAptForComplete.staffId || null,
+        staff_id: resolvedTxStaffId,
         category: productsSummary ? `${allServiceNames} + Productos` : allServiceNames,
         description: descText
       }).select().single();
@@ -2171,7 +2304,7 @@ const getPlanCapabilities = (planName: string) => {
           amount: finalAmount,
           type: 'ingreso',
           payment_method: paymentMethod,
-          staff_id: selectedAptForComplete.staffId || null,
+          staff_id: resolvedTxStaffId,
           category: productsSummary ? `${allServiceNames} + Productos` : allServiceNames,
           notes: descText
         };
@@ -2921,7 +3054,7 @@ const getPlanCapabilities = (planName: string) => {
             <ShoppingBag size={18} />
             <span>Tienda / Stock</span>
           </button>
-          {isOwnerOrAdmin && (
+          {(isOwnerOrAdmin || isStaffPro) && (
             <button 
               className={`nav-item ${activeTab === 'finance' ? 'active' : ''}`}
               onClick={() => handleTabClick('finance')}
@@ -2941,7 +3074,7 @@ const getPlanCapabilities = (planName: string) => {
               }}
             >
               <Wallet size={18} />
-              <span>Finanzas</span>
+              <span>{isStaffPro ? 'Mis Finanzas' : 'Finanzas'}</span>
             </button>
           )}
           {isOwnerOrAdmin && (
@@ -3245,8 +3378,8 @@ const getPlanCapabilities = (planName: string) => {
               </div>
             )}
 
-            {/* 1-Tap Professional Switcher Bar (Owner/Admin & Secretary/Receptionist) */}
-            {!isStaffPro && serviceStaff.length > 1 && (
+            {/* 1-Tap Professional Switcher Bar (Owner/Admin & Secretary/Receptionist — excludes private chair-rental pros & never mixes clients) */}
+            {!isStaffPro && visibleServiceStaff.length > 1 && (
               <div
                 style={{
                   display: 'flex',
@@ -3257,27 +3390,14 @@ const getPlanCapabilities = (planName: string) => {
                   scrollbarWidth: 'none'
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => setSelectedStaffFilter('all')}
-                  style={{
-                    padding: '0.45rem 0.85rem',
-                    borderRadius: '999px',
-                    border: selectedStaffFilter === 'all' ? '1px solid var(--primary)' : '1px solid var(--border)',
-                    background: selectedStaffFilter === 'all' ? 'var(--primary)' : 'var(--surface)',
-                    color: selectedStaffFilter === 'all' ? '#000' : 'var(--text)',
-                    fontSize: '0.78rem',
-                    fontWeight: 800,
-                    whiteSpace: 'nowrap',
-                    cursor: 'pointer',
-                    flexShrink: 0
-                  }}
-                >
-                  Todos ({appointments.filter((a: Appointment) => a.date === selectedDate && a.status !== 'finished').length})
-                </button>
-                {serviceStaff.map((pro) => {
+                {visibleServiceStaff.map((pro) => {
                   const proActiveCount = appointments.filter(
-                    (a: Appointment) => a.date === selectedDate && a.status !== 'finished' && a.staffId === pro.id
+                    (a: Appointment) =>
+                      a.date === selectedDate &&
+                      a.status !== 'finished' &&
+                      a.status !== 'reschedule_pending' &&
+                      !(a.date === getTodayStr() && isAppointmentOverdueNoShow(a, nowTick)) &&
+                      matchesActiveStaffFilter(a.staffId, pro.id)
                   ).length;
                   const isActivePro = selectedStaffFilter === pro.id;
                   return (
@@ -3404,12 +3524,12 @@ const getPlanCapabilities = (planName: string) => {
                   <div style={{ flex: 1, minWidth: '140px' }}>
                     <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>PROFESIONAL</label>
                     <select 
-                      value={newClient.staffId}
+                      value={newClient.staffId || (selectedStaffFilter !== 'all' ? selectedStaffFilter : titularVisibleId || '')}
+                      disabled={isStaffPro}
                       onChange={(e) => setNewClient({...newClient, staffId: e.target.value})}
                       style={{ width: '100%', padding: '0.6rem', borderRadius: 'var(--radius-sm)', background: 'var(--background)', border: '1px solid var(--border)', color: 'var(--text)' }}
                     >
-                      <option value="">Cualquiera</option>
-                      {staff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                      {visibleServiceStaff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   </div>
                   <button type="submit" className="btn btn-primary" style={{ padding: '0.6rem 1.5rem', fontWeight: 800 }}>Añadir</button>
@@ -3442,9 +3562,10 @@ const getPlanCapabilities = (planName: string) => {
 
             {(() => {
               const filteredApts = appointments.filter((a: Appointment) => {
-                const matchesDate = a.date === selectedDate && a.status !== 'finished';
-                const matchesStaff = selectedStaffFilter === 'all' || !a.staffId || a.staffId === selectedStaffFilter;
-                return matchesDate && matchesStaff;
+                const matchesDate = a.date === selectedDate && a.status !== 'finished' && a.status !== 'reschedule_pending';
+                const matchesStaff = matchesActiveStaffFilter(a.staffId);
+                const isOverdueToday = a.date === getTodayStr() && isAppointmentOverdueNoShow(a, nowTick);
+                return matchesDate && matchesStaff && !isOverdueToday;
               });
 
               if (filteredApts.length === 0) {
@@ -3938,13 +4059,127 @@ const getPlanCapabilities = (planName: string) => {
             })()}
 
             {(() => {
-              const pendingAppointments = appointments.filter(a => a.status === 'pending');
-              const missedAppointments = appointments.filter(a => a.date < getTodayStr() && a.status === 'waiting');
-              const futureAppointments = appointments.filter(a => a.date > getTodayStr() && a.status === 'waiting');
+              const todayStr = getTodayStr();
+              const overdueToRelocate = appointments.filter((a) => {
+                if (!matchesActiveStaffFilter(a.staffId)) return false;
+                if (a.status === 'reschedule_pending') return a.date >= todayStr;
+                return a.date === todayStr && isAppointmentOverdueNoShow(a, nowTick);
+              });
+              const pendingAppointments = appointments.filter(a => a.status === 'pending' && matchesActiveStaffFilter(a.staffId));
+              const missedAppointments = appointments.filter(a => a.date < todayStr && (a.status === 'waiting' || a.status === 'reschedule_pending') && matchesActiveStaffFilter(a.staffId));
+              const futureAppointments = appointments.filter(a => a.date > todayStr && a.status === 'waiting' && matchesActiveStaffFilter(a.staffId));
               
               return (
                 <div style={{ marginTop: '3rem', padding: '1rem', borderTop: '2px dashed var(--border)' }}>
                   <h3 style={{ fontSize: '1rem', fontWeight: 900, marginBottom: '1.5rem', opacity: 0.7, textTransform: 'uppercase' }}>Citas Programadas y Pendientes</h3>
+
+                  {overdueToRelocate.length > 0 && (
+                    <div className="card animate-fade-in" style={{ background: 'rgba(245,158,11,0.09)', border: '1.5px solid rgba(245,158,11,0.55)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', color: '#fbbf24', fontWeight: 900, fontSize: '0.92rem' }}>
+                          <Clock size={19} />
+                          <span>⏳ {overdueToRelocate.length} turno(s) pendiente(s) por reubicar (no llegaron a su hora)</span>
+                        </div>
+                        <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+                          No afectan el cronómetro de la cola activa
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '0.25rem' }}>
+                        {overdueToRelocate.map((ov) => {
+                          const origMs = new Date(`${ov.date}T${ov.time}:00`).getTime();
+                          const minsLate = !Number.isNaN(origMs) ? Math.max(1, Math.floor((nowTick - origMs) / 60000)) : 0;
+                          const staffName = ov.staffId ? staff.find((s) => s.id === ov.staffId)?.name : null;
+                          return (
+                            <div
+                              key={ov.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '0.7rem 0.8rem',
+                                background: 'var(--surface)',
+                                borderRadius: 'var(--radius-md)',
+                                border: '1px solid rgba(245,158,11,0.3)',
+                                flexWrap: 'wrap',
+                                gap: '0.6rem',
+                              }}
+                            >
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                  <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>{ov.clientName}</span>
+                                  <span style={{ fontSize: '0.62rem', fontWeight: 900, padding: '0.1rem 0.42rem', borderRadius: '999px', background: 'rgba(245,158,11,0.18)', color: '#fbbf24' }}>
+                                    Pasó hace {minsLate} min
+                                  </span>
+                                </div>
+                                <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.15rem' }}>
+                                  Hora original: <strong style={{ color: 'var(--text)' }}>{formatTimeDisplay(ov.time, timeFormat)}</strong> · {ov.service}{staffName ? ` · ${staffName}` : ''}
+                                </span>
+                              </div>
+                              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  style={{ padding: '0.42rem 0.72rem', fontSize: '0.72rem', color: '#000', fontWeight: 900, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                  onClick={() => {
+                                    setEditingApt({ ...ov, status: 'reschedule_pending' });
+                                    setShowEditModal(true);
+                                  }}
+                                >
+                                  <Calendar size={13} /> Reubicar
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-success"
+                                  style={{ padding: '0.42rem 0.7rem', fontSize: '0.72rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}
+                                  onClick={async () => {
+                                    const nowIso = new Date().toISOString();
+                                    const targetStaffId = ov.staffId || null;
+                                    overdueSyncedIdsRef.current.delete(ov.id);
+                                    setAppointments((prev) =>
+                                      prev.map((a) => {
+                                        if (a.id === ov.id) return { ...a, status: 'attending', arrived: true, startedAt: nowIso };
+                                        if (a.status === 'attending' && (a.staffId || null) === targetStaffId) return { ...a, status: 'waiting' };
+                                        return a;
+                                      })
+                                    );
+                                    if (targetStaffId) {
+                                      await supabase.from('appointments').update({ status: 'waiting' }).eq('status', 'attending').eq('tenant_id', tenantId).eq('staff_id', targetStaffId);
+                                    } else {
+                                      await supabase.from('appointments').update({ status: 'waiting' }).eq('status', 'attending').eq('tenant_id', tenantId).is('staff_id', null);
+                                    }
+                                    await supabase.from('appointments').update({ status: 'attending', started_at: nowIso }).eq('id', ov.id);
+                                  }}
+                                >
+                                  <Play size={12} fill="currentColor" /> Atender ahora
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline"
+                                  style={{ padding: '0.42rem 0.6rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}
+                                  onClick={() => setActiveTab('messages')}
+                                >
+                                  <MessageCircle size={13} /> Chat
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline"
+                                  style={{ padding: '0.42rem 0.6rem', fontSize: '0.72rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.45)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                  onClick={async () => {
+                                    if (!confirm(`¿Cancelar la cita de ${ov.clientName}?`)) return;
+                                    await supabase.from('appointments').update({ status: 'cancelled' }).eq('id', ov.id);
+                                    setAppointments((prev) => prev.map((a) => (a.id === ov.id ? { ...a, status: 'cancelled' } : a)));
+                                  }}
+                                >
+                                  <X size={13} /> Cancelar
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   
                   {pendingAppointments.length > 0 && (
                     <div className="card animate-fade-in" style={{ background: 'rgba(16,185,129,0.05)', border: '1px solid var(--success)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1rem', marginTop: '2rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -4129,19 +4364,74 @@ const getPlanCapabilities = (planName: string) => {
             })()}
           </div>
         ) : activeTab === 'agenda' ? (
-          <AgendaCalendarView 
-            appointments={appointments} 
-            staff={staff} 
-            onRemove={removeApt} 
-            onWhatsAppAlert={sendWhatsAppAlert}
-            initialTargetDate={targetAgendaDate}
-            onScheduleNew={handleOpenScheduleModal}
-            timeFormat={timeFormat}
-            onEdit={(apt) => {
-              setEditingApt(apt);
-              setShowEditModal(true);
-            }} 
-          />
+          <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {!isStaffPro && visibleServiceStaff.length > 1 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflowX: 'auto', paddingBottom: '0.25rem', scrollbarWidth: 'none' }}>
+                {visibleServiceStaff.map((pro) => {
+                  const isActivePro = selectedStaffFilter === pro.id;
+                  const proCalCount = appointments.filter(
+                    (a) => a.status !== 'cancelled' && a.status !== 'finished' && a.date >= getTodayStr() && matchesActiveStaffFilter(a.staffId, pro.id)
+                  ).length;
+                  return (
+                    <button
+                      key={pro.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedStaffFilter(pro.id);
+                        setScheduleData((prev) => ({ ...prev, staffId: pro.id }));
+                      }}
+                      style={{
+                        padding: '0.42rem 0.85rem 0.42rem 0.5rem',
+                        borderRadius: '999px',
+                        border: isActivePro ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                        background: isActivePro ? 'rgba(245,158,11,0.16)' : 'var(--surface)',
+                        color: isActivePro ? 'var(--primary)' : 'var(--text)',
+                        fontSize: '0.78rem',
+                        fontWeight: 800,
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {pro.imageUrl ? (
+                        <img src={pro.imageUrl} alt={pro.name} style={{ width: '22px', height: '22px', borderRadius: '50%', objectFit: 'cover' }} />
+                      ) : (
+                        <span style={{ width: '22px', height: '22px', borderRadius: '50%', background: 'var(--primary)', color: '#000', fontSize: '0.68rem', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {pro.name.charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                      <span>Agenda de {pro.name}</span>
+                      <span style={{ fontSize: '0.68rem', fontWeight: 900, padding: '0.08rem 0.42rem', borderRadius: '999px', background: 'rgba(245,158,11,0.18)', color: 'var(--primary)' }}>
+                        {proCalCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {isStaffPro && currentStaffMember && (
+              <div style={{ padding: '0.65rem 0.9rem', borderRadius: '12px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.3)', fontSize: '0.8rem', fontWeight: 800, color: 'var(--primary)' }}>
+                📅 Tu Agenda Personal • {currentStaffMember.name}
+                {currentStaffMember.compensationType === 'chair_rental' ? ' (🔒 Alquiler de Asiento — Privada)' : ''}
+              </div>
+            )}
+            <AgendaCalendarView 
+              appointments={appointments.filter((a) => matchesActiveStaffFilter(a.staffId))} 
+              staff={visibleServiceStaff} 
+              onRemove={removeApt} 
+              onWhatsAppAlert={sendWhatsAppAlert}
+              initialTargetDate={targetAgendaDate}
+              onScheduleNew={handleOpenScheduleModal}
+              timeFormat={timeFormat}
+              onEdit={(apt) => {
+                setEditingApt(apt);
+                setShowEditModal(true);
+              }} 
+            />
+          </div>
         ) : activeTab === 'inventory' ? (
           <InventoryManagement 
             tenantId={tenantId || undefined} 
@@ -4149,6 +4439,75 @@ const getPlanCapabilities = (planName: string) => {
           />
         ) : activeTab === 'finance' ? (
           <div className="animate-fade-in">
+             {/* Per-Professional Finance Switcher (Owner only sees self + percentage staff; chair_rental is strictly private) */}
+             {!isStaffPro ? (
+               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '1rem' }}>
+                 {visibleServiceStaff.length > 1 && (
+                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflowX: 'auto', paddingBottom: '0.2rem', scrollbarWidth: 'none' }}>
+                     <button
+                       type="button"
+                       onClick={() => setFinanceStaffFilter('all_allowed')}
+                       style={{
+                         padding: '0.45rem 0.85rem',
+                         borderRadius: '999px',
+                         border: financeStaffFilter === 'all_allowed' ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                         background: financeStaffFilter === 'all_allowed' ? 'var(--primary)' : 'var(--surface)',
+                         color: financeStaffFilter === 'all_allowed' ? '#000' : 'var(--text)',
+                         fontSize: '0.78rem',
+                         fontWeight: 800,
+                         whiteSpace: 'nowrap',
+                         cursor: 'pointer',
+                         flexShrink: 0,
+                       }}
+                     >
+                       Resumen Negocio ({visibleServiceStaff.length})
+                     </button>
+                     {visibleServiceStaff.map((pro) => {
+                       const active = financeStaffFilter === pro.id;
+                       return (
+                         <button
+                           key={pro.id}
+                           type="button"
+                           onClick={() => setFinanceStaffFilter(pro.id)}
+                           style={{
+                             padding: '0.4rem 0.85rem 0.4rem 0.5rem',
+                             borderRadius: '999px',
+                             border: active ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                             background: active ? 'rgba(245,158,11,0.16)' : 'var(--surface)',
+                             color: active ? 'var(--primary)' : 'var(--text)',
+                             fontSize: '0.78rem',
+                             fontWeight: 800,
+                             whiteSpace: 'nowrap',
+                             cursor: 'pointer',
+                             display: 'inline-flex',
+                             alignItems: 'center',
+                             gap: '0.4rem',
+                             flexShrink: 0,
+                           }}
+                         >
+                           <span>{pro.name}</span>
+                           <span style={{ fontSize: '0.64rem', fontWeight: 900, opacity: 0.85 }}>
+                             {pro.id === titularVisibleId ? 'Titular' : `${pro.commission}%`}
+                           </span>
+                         </button>
+                       );
+                     })}
+                   </div>
+                 )}
+                 {chairRentalStaffIds.size > 0 && (
+                   <div style={{ fontSize: '0.73rem', color: '#c7d2fe', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.3)', padding: '0.5rem 0.8rem', borderRadius: '10px' }}>
+                     🔒 <strong>Privacidad activa:</strong> {chairRentalStaffIds.size} profesional(es) en modalidad <strong>Alquiler de Asiento</strong> tienen su cola, agenda, finanzas y reportes privados (excluidos de esta vista).
+                   </div>
+                 )}
+               </div>
+             ) : currentStaffMember ? (
+               <div style={{ marginBottom: '1rem', padding: '0.7rem 0.95rem', borderRadius: '12px', background: currentStaffMember.compensationType === 'chair_rental' ? 'rgba(99,102,241,0.1)' : 'rgba(16,185,129,0.08)', border: currentStaffMember.compensationType === 'chair_rental' ? '1px solid rgba(99,102,241,0.35)' : '1px solid rgba(16,185,129,0.35)', fontSize: '0.8rem', fontWeight: 800, color: currentStaffMember.compensationType === 'chair_rental' ? '#c7d2fe' : '#34d399' }}>
+                 💰 Mis Finanzas Personales • {currentStaffMember.name}
+                 {currentStaffMember.compensationType === 'chair_rental'
+                   ? ' · 🪑 Alquiler de Asiento (100% privadas)'
+                   : ` · 📊 Modalidad Porcentaje (${currentStaffMember.commission}%)`}
+               </div>
+             ) : null}
              <div className="card" style={{ padding: '1rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap', background: 'rgba(255,255,255,0.02)' }}>
                 <div style={{ display: 'flex', background: 'var(--background)', padding: '0.25rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border)' }}>
                   {(['day', 'week', 'month', 'year', 'range'] as const).map(type => (
@@ -4243,7 +4602,13 @@ const getPlanCapabilities = (planName: string) => {
             <FinanceManagement 
               transactions={[...getFilteredTxs('ingreso'), ...getFilteredTxs('egreso')]} 
               setTransactions={setTransactions} 
-              staff={staff} 
+              staff={
+                isStaffPro
+                  ? (currentStaffMember ? [currentStaffMember] : [])
+                  : financeStaffFilter !== 'all_allowed'
+                  ? visibleServiceStaff.filter((s) => s.id === financeStaffFilter)
+                  : visibleServiceStaff
+              } 
               businessName={businessName}
               logoUrl={logoUrl}
               filteredApts={getFilteredApts()}
@@ -4251,6 +4616,8 @@ const getPlanCapabilities = (planName: string) => {
               filterValue={regFilterValue}
               tenantId={tenantId || undefined}
               dbServices={dbServices}
+              lockedStaffId={isStaffPro ? currentStaffMember?.id : (financeStaffFilter !== 'all_allowed' ? financeStaffFilter : undefined)}
+              hideDebts={isStaffPro}
             />
           </div>
         ) : activeTab === 'staff' ? (
@@ -4492,13 +4859,13 @@ const getPlanCapabilities = (planName: string) => {
           >
             <ShoppingBag size={20} /> Tienda / Stock
           </button>
-          {isOwnerOrAdmin && (
+          {(isOwnerOrAdmin || isStaffPro) && (
             <button 
               onClick={() => handleTabClick('finance')}
               className={`btn ${activeTab === 'finance' ? 'btn-primary' : 'btn-outline'}`}
               style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', justifyContent: 'flex-start', padding: '0.8rem 1.25rem', color: activeTab === 'finance' ? 'black' : 'var(--text)' }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><CreditCard size={20} /> Finanzas</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}><CreditCard size={20} /> {isStaffPro ? 'Mis Finanzas' : 'Finanzas'}</div>
             </button>
           )}
           {isOwnerOrAdmin && (
@@ -5701,13 +6068,13 @@ const getPlanCapabilities = (planName: string) => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                   <label style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--text-muted)' }}>PROFESIONAL</label>
                   <select 
-                    value={scheduleData.staffId}
+                    value={scheduleData.staffId || (selectedStaffFilter !== 'all' ? selectedStaffFilter : titularVisibleId || '')}
+                    disabled={isStaffPro}
                     onChange={(e) => setScheduleData(prev => ({ ...prev, staffId: e.target.value }))}
                     className="input"
                     style={{ width: '100%', padding: '0.6rem' }}
                   >
-                    <option value="">Cualquiera</option>
-                    {staff.map(s => (
+                    {visibleServiceStaff.map(s => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
@@ -5786,7 +6153,9 @@ const getPlanCapabilities = (planName: string) => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 900, margin: 0 }}>Editar Cita / Hora</h3>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 900, margin: 0 }}>
+                {editingApt.status === 'reschedule_pending' ? '📅 Reubicar Turno Pendiente' : 'Editar Cita / Hora'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowEditModal(false)}
@@ -5827,6 +6196,94 @@ const getPlanCapabilities = (planName: string) => {
                   />
                 </div>
               </div>
+
+              {/* Suggested open slots for the chosen date (super handy when relocating overdue turns) */}
+              {(() => {
+                if (!editingApt.date || weeksSchedule.length === 0) return null;
+                if (isDateFullyBlocked(tenantLunchBreak, editingApt.date)) {
+                  return (
+                    <div style={{ fontSize: '0.73rem', color: '#fca5a5', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', padding: '0.5rem 0.65rem', borderRadius: '8px' }}>
+                      ⛔ Esta fecha está marcada como bloqueada día completo.
+                    </div>
+                  );
+                }
+                const normalizeDay = (s: string) => (s || '').toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                const dt = new Date(`${editingApt.date}T00:00:00`);
+                const dayName = dt.toLocaleDateString('es-ES', { weekday: 'long' });
+                const daySched = weeksSchedule.find((s) => normalizeDay(s.day) === normalizeDay(dayName));
+                if (!daySched || !daySched.isOpen || !daySched.hours) return null;
+
+                const { start: sStr, end: eStr } = splitHoursRange(daySched.hours);
+                const [sh, sm] = sStr.split(':').map(Number);
+                const [eh, em] = eStr.split(':').map(Number);
+                if ([sh, sm, eh, em].some(Number.isNaN)) return null;
+
+                const svcObj = dbServices.find((s) => s.name === editingApt.service);
+                const stepMin = Math.max(15, svcObj?.duration_minutes || editingApt.durationMinutes || 30);
+                const nowDate = new Date();
+                const isTodayEdit = editingApt.date === getTodayStr();
+                const nowTotalMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+
+                const dayBusy = appointments.filter(
+                  (a) =>
+                    a.id !== editingApt.id &&
+                    a.date === editingApt.date &&
+                    a.status !== 'cancelled' &&
+                    a.status !== 'finished' &&
+                    a.status !== 'reschedule_pending' &&
+                    !isAppointmentOverdueNoShow(a, nowTick) &&
+                    (!editingApt.staffId || !a.staffId || a.staffId === editingApt.staffId)
+                );
+
+                const freeSlots: string[] = [];
+                for (let cur = sh * 60 + sm; cur + stepMin <= eh * 60 + em; cur += stepMin) {
+                  if (isTodayEdit && cur <= nowTotalMin) continue;
+                  if (isTimeSlotBlocked(tenantLunchBreak, editingApt.date, cur, cur + stepMin)) continue;
+                  const overlaps = dayBusy.some((b) => {
+                    const [bh, bm] = (b.time || '00:00').split(':').map(Number);
+                    const bStart = bh * 60 + bm;
+                    const bEnd = bStart + (b.durationMinutes || 30);
+                    return bStart < cur + stepMin && bEnd > cur;
+                  });
+                  if (!overlaps) {
+                    freeSlots.push(`${String(Math.floor(cur / 60)).padStart(2, '0')}:${String(cur % 60).padStart(2, '0')}`);
+                  }
+                }
+
+                if (freeSlots.length === 0) return null;
+
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    <label style={{ fontSize: '0.68rem', fontWeight: 800, color: '#34d399', textTransform: 'uppercase' }}>
+                      Espacios disponibles sugeridos (toca uno)
+                    </label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', maxHeight: '96px', overflowY: 'auto' }}>
+                      {freeSlots.slice(0, 12).map((slot) => {
+                        const selected = editingApt.time === slot;
+                        return (
+                          <button
+                            key={slot}
+                            type="button"
+                            onClick={() => setEditingApt({ ...editingApt, time: slot })}
+                            style={{
+                              padding: '0.28rem 0.55rem',
+                              borderRadius: '8px',
+                              border: selected ? '1.5px solid var(--primary)' : '1px solid rgba(16,185,129,0.4)',
+                              background: selected ? 'var(--primary)' : 'rgba(16,185,129,0.1)',
+                              color: selected ? '#000' : '#34d399',
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {formatTimeDisplay(slot, timeFormat)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
               
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                 <label style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--text-muted)' }}>SERVICIO</label>
@@ -5879,11 +6336,13 @@ const getPlanCapabilities = (planName: string) => {
                     const aptDate = new Date(`${editingApt.date}T${editingApt.time}:00`);
                     const selectedServiceObj = dbServices.find(s => s.name === editingApt.service);
                     
+                    const isRelocating = editingApt.status === 'reschedule_pending';
                     const updatePayload: any = {
                       client_name: editingApt.clientName,
                       date_time: aptDate.toISOString(),
                       admin_notes: editingApt.adminNotes || null,
                       staff_id: editingApt.staffId || null,
+                      ...(isRelocating ? { status: 'waiting' } : {}),
                     };
                     if (selectedServiceObj?.id) {
                       updatePayload.service_id = selectedServiceObj.id;
@@ -5892,6 +6351,9 @@ const getPlanCapabilities = (planName: string) => {
                     const { error } = await supabase.from('appointments').update(updatePayload).eq('id', editingApt.id);
 
                     if (!error) {
+                      if (isRelocating) {
+                        overdueSyncedIdsRef.current.delete(editingApt.id);
+                      }
                       setAppointments((prev) =>
                         prev
                           .map((a) =>
@@ -5904,6 +6366,7 @@ const getPlanCapabilities = (planName: string) => {
                                   time: editingApt.time,
                                   staffId: editingApt.staffId || undefined,
                                   adminNotes: editingApt.adminNotes,
+                                  status: isRelocating ? 'waiting' : a.status,
                                 }
                               : a
                           )

@@ -15,7 +15,7 @@ import { BUSINESS_NICHE_PRESETS, getPresetById, resolveNichePresetFromTenant } f
 import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
 import { findTitularStaffId } from '../lib/staffOrderUtils';
-import { TimeFormat, formatTimeDisplay, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
+import { BlockedTimeSlot, TimeFormat, formatTimeDisplay, resolveAllowMultiBooking, resolveBlockedSlots, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
 import { TimeInputPicker } from './TimeInputPicker';
 import {
   ACCOUNT_TYPE_OPTIONS,
@@ -137,13 +137,33 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
     { day: 'Sábado', isOpen: false, hours: '09:00 - 14:00' },
     { day: 'Domingo', isOpen: false, hours: '09:00 - 14:00' },
   ]);
-  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[]; timeFormat: TimeFormat }>({
+  const [lunchBreak, setLunchBreak] = useState<{ start: string; end: string; enabled: boolean; days: string[]; timeFormat: TimeFormat; blockedSlots: BlockedTimeSlot[]; allowMultiBooking: boolean }>({
     start: '13:00',
     end: '14:00',
     enabled: true,
     days: [...WEEKDAYS_ONLY],
     timeFormat: '12h',
+    blockedSlots: [],
+    allowMultiBooking: false,
   });
+  const getTodayLocalDateStr = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const [blockDraft, setBlockDraft] = useState<{
+    date: string;
+    mode: 'range' | 'morning' | 'afternoon' | 'all_day';
+    start: string;
+    end: string;
+    reason: string;
+  }>({
+    date: getTodayLocalDateStr(),
+    mode: 'afternoon',
+    start: '14:00',
+    end: '19:00',
+    reason: '',
+  });
+  const [isSavingBlock, setIsSavingBlock] = useState(false);
   const [brand, setBrand] = useState({
     name: '',
     professionalName: '',
@@ -273,6 +293,8 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
             enabled: Boolean(lb.enabled ?? lb.isOpen),
             days: loadedDays,
             timeFormat: resolveTimeFormat(lb),
+            blockedSlots: resolveBlockedSlots(lb),
+            allowMultiBooking: resolveAllowMultiBooking(lb),
           });
         }
         setBankAccounts(resolveBankAccounts(tenantId, (tenant as any).bank_accounts));
@@ -1299,6 +1321,34 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                   checked={brand.requireConfirmation}
                   onChange={(e) => setBrand({...brand, requireConfirmation: e.target.checked})}
                   style={{ width: '22px', height: '22px', cursor: 'pointer' }}
+                />
+              </div>
+            </div>
+
+            <div style={{ padding: '1.25rem', background: lunchBreak.allowMultiBooking ? 'rgba(99,102,241,0.08)' : 'rgba(255,255,255,0.02)', borderRadius: 'var(--radius-md)', border: `1px solid ${lunchBreak.allowMultiBooking ? '#818cf8' : 'var(--border)'}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
+                <div>
+                  <h4 style={{ fontSize: '0.875rem', fontWeight: 800, margin: 0 }}>Permitir Múltiples Citas y Replicar Días</h4>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem', marginBottom: 0, maxWidth: '380px', lineHeight: 1.4 }}>
+                    Coteja esta opción para que tus clientes puedan agendar más de una cita a futuro y replicar un mismo turno en varios días desde una sola reserva.
+                  </p>
+                </div>
+                <input 
+                  type="checkbox" 
+                  checked={Boolean(lunchBreak.allowMultiBooking)}
+                  onChange={async (e) => {
+                    const nextVal = e.target.checked;
+                    const nextLunch = { ...lunchBreak, allowMultiBooking: nextVal };
+                    setLunchBreak(nextLunch);
+                    if (tenantId) {
+                      try {
+                        await supabase.from('tenants').update({ lunch_break: nextLunch }).eq('id', tenantId);
+                      } catch (err) {
+                        console.warn('Error saving allowMultiBooking:', err);
+                      }
+                    }
+                  }}
+                  style={{ width: '22px', height: '22px', cursor: 'pointer', accentColor: '#818cf8', flexShrink: 0 }}
                 />
               </div>
             </div>
@@ -2480,6 +2530,302 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                             : `Bloqueo automático de ${formatTimeDisplay(lunchBreak.start, lunchBreak.timeFormat)} a ${formatTimeDisplay(lunchBreak.end, lunchBreak.timeFormat)} en: ${orderedActiveDays.join(', ')}${continuousWeekend.length > 0 ? ` (${continuousWeekend.join(' y ')} horario corrido)` : ''}.`}
                     </p>
                   </>
+                );
+              })()}
+            </div>
+
+            {/* Bloqueos Especiales de Horario (tardes, mañanas, rangos o días puntuales) */}
+            <div
+              style={{
+                padding: '1.1rem',
+                background: 'rgba(239,68,68,0.04)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid rgba(239,68,68,0.28)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.95rem',
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 850, fontSize: '0.92rem', color: '#fca5a5', textTransform: 'uppercase' }}>
+                  <Lock size={16} color="#f87171" /> Bloquear Horarios / Tardes / Días Puntuales
+                </div>
+                <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: '0.25rem 0 0', lineHeight: 1.4 }}>
+                  Impide que los clientes agenden citas en una tarde, mañana, rango de horas o día completo específico, sin modificar tu horario oficial de la semana.
+                </p>
+              </div>
+
+              {/* Date + Quick Day Buttons */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'flex-end' }}>
+                <div style={{ flex: '1 1 170px' }}>
+                  <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>FECHA A BLOQUEAR</label>
+                  <input
+                    type="date"
+                    min={getTodayLocalDateStr()}
+                    value={blockDraft.date}
+                    onChange={(e) => setBlockDraft({ ...blockDraft, date: e.target.value })}
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 0.7rem',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--surface)',
+                      border: '1px solid var(--border)',
+                      color: 'var(--text)',
+                      fontSize: '0.84rem',
+                      fontWeight: 700,
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setBlockDraft({ ...blockDraft, date: getTodayLocalDateStr() })}
+                    style={{
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: blockDraft.date === getTodayLocalDateStr() ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                      background: blockDraft.date === getTodayLocalDateStr() ? 'rgba(245,158,11,0.14)' : 'var(--surface)',
+                      color: blockDraft.date === getTodayLocalDateStr() ? 'var(--primary)' : 'var(--text-muted)',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Hoy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = new Date();
+                      d.setDate(d.getDate() + 1);
+                      const tom = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                      setBlockDraft({ ...blockDraft, date: tom });
+                    }}
+                    style={{
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface)',
+                      color: 'var(--text-muted)',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Mañana
+                  </button>
+                </div>
+              </div>
+
+              {/* Block Type Presets */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '0.45rem' }}>
+                {[
+                  { id: 'afternoon' as const, label: '🌆 Toda la tarde', sub: '12:00 PM en adelante' },
+                  { id: 'morning' as const, label: '☀️ Toda la mañana', sub: 'Hasta 12:00 PM' },
+                  { id: 'range' as const, label: '🕒 Rango de horas', sub: 'Elegir inicio y fin' },
+                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Sin citas todo el día' },
+                ].map((opt) => {
+                  const active = blockDraft.mode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        setBlockDraft({
+                          ...blockDraft,
+                          mode: opt.id,
+                          start: opt.id === 'afternoon' ? '12:00' : opt.id === 'morning' ? '06:00' : blockDraft.start,
+                          end: opt.id === 'afternoon' ? '23:59' : opt.id === 'morning' ? '12:00' : blockDraft.end,
+                        })
+                      }
+                      style={{
+                        padding: '0.55rem 0.6rem',
+                        borderRadius: '10px',
+                        border: active ? '1.5px solid #f87171' : '1px solid var(--border)',
+                        background: active ? 'rgba(239,68,68,0.14)' : 'var(--surface)',
+                        color: active ? '#fecaca' : 'var(--text)',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.76rem', fontWeight: 800 }}>{opt.label}</div>
+                      <div style={{ fontSize: '0.64rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>{opt.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {blockDraft.mode === 'range' && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: '0.75rem' }}>
+                  <div>
+                    <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>DESDE</label>
+                    <TimeInputPicker
+                      format={lunchBreak.timeFormat}
+                      value={blockDraft.start}
+                      onChange={(val) => setBlockDraft({ ...blockDraft, start: val })}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>HASTA</label>
+                    <TimeInputPicker
+                      format={lunchBreak.timeFormat}
+                      value={blockDraft.end}
+                      onChange={(val) => setBlockDraft({ ...blockDraft, end: val })}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  placeholder="Motivo opcional (Ej: Diligencia personal, Evento, Feriado...)"
+                  value={blockDraft.reason}
+                  onChange={(e) => setBlockDraft({ ...blockDraft, reason: e.target.value })}
+                  style={{
+                    flex: '1 1 220px',
+                    padding: '0.58rem 0.75rem',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text)',
+                    fontSize: '0.82rem',
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={isSavingBlock || !blockDraft.date}
+                  onClick={async () => {
+                    if (!blockDraft.date) return;
+                    const isAllDay = blockDraft.mode === 'all_day';
+                    const startVal = blockDraft.mode === 'afternoon' ? '12:00' : blockDraft.mode === 'morning' ? '00:00' : blockDraft.start;
+                    const endVal = blockDraft.mode === 'afternoon' ? '23:59' : blockDraft.mode === 'morning' ? '12:00' : blockDraft.end;
+                    if (!isAllDay && startVal >= endVal) {
+                      alert('La hora "Hasta" debe ser mayor que la hora "Desde".');
+                      return;
+                    }
+                    const newSlot: BlockedTimeSlot = {
+                      id: `blk-${Date.now()}`,
+                      date: blockDraft.date,
+                      allDay: isAllDay,
+                      start: isAllDay ? undefined : startVal,
+                      end: isAllDay ? undefined : endVal,
+                      reason: blockDraft.reason.trim(),
+                    };
+                    const nextBlocked = [...(lunchBreak.blockedSlots || []), newSlot].sort((a, b) =>
+                      `${a.date} ${a.start || '00:00'}`.localeCompare(`${b.date} ${b.start || '00:00'}`)
+                    );
+                    const nextLunchBreak = { ...lunchBreak, blockedSlots: nextBlocked };
+                    setLunchBreak(nextLunchBreak);
+                    setBlockDraft({ ...blockDraft, reason: '' });
+                    if (tenantId) {
+                      setIsSavingBlock(true);
+                      try {
+                        await supabase.from('tenants').update({ lunch_break: nextLunchBreak }).eq('id', tenantId);
+                      } catch (err) {
+                        console.warn('Error saving blocked slot:', err);
+                      } finally {
+                        setIsSavingBlock(false);
+                      }
+                    }
+                  }}
+                  style={{
+                    padding: '0.62rem 1rem',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid rgba(239,68,68,0.55)',
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: '0.8rem',
+                    fontWeight: 900,
+                    cursor: isSavingBlock ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <Plus size={15} /> {isSavingBlock ? 'Guardando...' : 'Bloquear Horario'}
+                </button>
+              </div>
+
+              {/* Active Blocked Slots List */}
+              {(() => {
+                const todayKey = getTodayLocalDateStr();
+                const activeBlocks = (lunchBreak.blockedSlots || []).filter((b) => b.date >= todayKey);
+                if (activeBlocks.length === 0) {
+                  return (
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', padding: '0.5rem 0.65rem', borderRadius: '8px', background: 'rgba(255,255,255,0.02)', border: '1px dashed var(--border)' }}>
+                      No tienes bloqueos especiales activos. Todos tus horarios oficiales están abiertos.
+                    </div>
+                  );
+                }
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                    <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#fca5a5', textTransform: 'uppercase' }}>
+                      Bloqueos activos ({activeBlocks.length})
+                    </div>
+                    {activeBlocks.map((blk) => {
+                      const [by, bm, bd] = blk.date.split('-').map(Number);
+                      const dateLabel = new Date(by, bm - 1, bd).toLocaleDateString('es-ES', {
+                        weekday: 'short',
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      });
+                      const rangeLabel = blk.allDay
+                        ? 'Día completo'
+                        : `${formatTimeDisplay(blk.start || '12:00', lunchBreak.timeFormat)} – ${formatTimeDisplay(blk.end || '23:59', lunchBreak.timeFormat)}`;
+                      return (
+                        <div
+                          key={blk.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.6rem',
+                            padding: '0.6rem 0.75rem',
+                            borderRadius: '10px',
+                            background: 'var(--surface)',
+                            border: '1px solid rgba(239,68,68,0.35)',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text)', textTransform: 'capitalize' }}>
+                              {dateLabel} · <span style={{ color: '#f87171' }}>{rangeLabel}</span>
+                            </div>
+                            {blk.reason && (
+                              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
+                                {blk.reason}
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextBlocked = (lunchBreak.blockedSlots || []).filter((x) => x.id !== blk.id);
+                              const nextLunchBreak = { ...lunchBreak, blockedSlots: nextBlocked };
+                              setLunchBreak(nextLunchBreak);
+                              if (tenantId) {
+                                await supabase.from('tenants').update({ lunch_break: nextLunchBreak }).eq('id', tenantId);
+                              }
+                            }}
+                            style={{
+                              background: 'rgba(239,68,68,0.1)',
+                              border: '1px solid rgba(239,68,68,0.3)',
+                              color: '#f87171',
+                              borderRadius: '8px',
+                              padding: '0.35rem',
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                            title="Quitar bloqueo"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 );
               })()}
             </div>

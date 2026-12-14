@@ -32,6 +32,7 @@ export interface StaffMember {
   email?: string;
   userId?: string;
   accessRole?: 'professional' | 'receptionist';
+  compensationType?: 'percentage' | 'chair_rental';
   isActive?: boolean;
 }
 
@@ -46,6 +47,8 @@ interface FinanceProps {
   filterValue: string;
   tenantId?: string;
   dbServices?: any[];
+  lockedStaffId?: string;
+  hideDebts?: boolean;
 }
 
 export const FinanceManagement: React.FC<FinanceProps> = ({ 
@@ -58,7 +61,9 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
   filterType,
   filterValue,
   tenantId,
-  dbServices = []
+  dbServices = [],
+  lockedStaffId,
+  hideDebts = false
 }) => {
   const [subTab, setSubTab] = useState<'report' | 'overview' | 'debts'>('report');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -199,12 +204,14 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
       const stTxs = incomeTxs.filter(t => t.staffId === st.id);
       const stApts = filteredApts.filter(a => a.staffId === st.id);
       const totalAmount = stTxs.reduce((s, t) => s + t.amount, 0);
-      const commissionRate = st.commission || 0;
-      const commissionEarned = (totalAmount * commissionRate) / 100;
+      const isChairRental = st.compensationType === 'chair_rental';
+      const commissionRate = isChairRental ? 0 : (st.commission || 0);
+      const commissionEarned = isChairRental ? totalAmount : (totalAmount * commissionRate) / 100;
       return {
         id: st.id,
         name: st.name,
         role: st.role,
+        isChairRental,
         serviceCount: Math.max(stTxs.length, stApts.length),
         totalGenerated: totalAmount,
         commissionRate,
@@ -270,7 +277,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
     csv += `DESGLOSE POR PROFESIONAL / EQUIPO\n`;
     csv += `Profesional,Rol,Citas/Servicios,Facturado ($),Comision (%),Comision Ganada ($)\n`;
     conceptBreakdown.staffList.forEach(st => {
-      csv += `"${st.name}","${st.role}",${st.serviceCount},$${st.totalGenerated.toFixed(2)},${st.commissionRate}%,$${st.commissionEarned.toFixed(2)}\n`;
+      csv += `"${st.name}","${st.role}",${st.serviceCount},$${st.totalGenerated.toFixed(2)},${st.isChairRental ? 'Alquiler' : `${st.commissionRate}%`},$${st.commissionEarned.toFixed(2)}\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -435,7 +442,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
                     <td>${st.role}</td>
                     <td class="text-right">${st.serviceCount}</td>
                     <td class="text-right">$${st.totalGenerated.toFixed(2)}</td>
-                    <td class="text-right">$${st.commissionEarned.toFixed(2)} (${st.commissionRate}%)</td>
+                    <td class="text-right">${st.isChairRental ? '100% Propio (Alquiler)' : `$${st.commissionEarned.toFixed(2)} (${st.commissionRate}%)`}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -591,13 +598,14 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
     setIsSaving(true);
 
     try {
+      const resolvedStaffId = lockedStaffId || newTx.staffId || null;
       const dbPayload: any = {
         amount: Number(newTx.amount),
         type: newTx.type,
         payment_method: newTx.method,
         category: newTx.category || 'Varios',
         description: newTx.description,
-        staff_id: newTx.staffId || null
+        staff_id: resolvedStaffId
       };
       if (tenantId) dbPayload.tenant_id = tenantId;
 
@@ -611,7 +619,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
           payment_method: newTx.method,
           category: newTx.category || 'Varios',
           notes: newTx.description,
-          staff_id: newTx.staffId || null
+          staff_id: resolvedStaffId
         };
         if (tenantId) fallbackPayload.tenant_id = tenantId;
         const retry = await supabase.from('transactions').insert(fallbackPayload).select().single();
@@ -633,9 +641,9 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
           staffId: data.staff_id || undefined
         };
 
-        setTransactions([tx, ...transactions]);
+        setTransactions((prev) => [tx, ...prev]);
         setShowAddModal(false);
-        setNewTx({ type: 'ingreso', method: 'efectivo', amount: 0, category: 'Varios', description: '', staffId: '' });
+        setNewTx({ type: 'ingreso', method: 'efectivo', amount: 0, category: 'Varios', description: '', staffId: lockedStaffId || '' });
       } else {
         console.error(error);
         alert('Error al guardar la transacción. Revisa tu conexión.');
@@ -690,6 +698,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
           >
             <Wallet size={16} /> Flujo de Caja & Métricas
           </button>
+          {!hideDebts && (
           <button
             onClick={() => setSubTab('debts')}
             style={{
@@ -709,6 +718,7 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
           >
             <BookOpen size={16} /> Libreta de Fiados (Cuentas por Cobrar)
           </button>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -1081,12 +1091,14 @@ export const FinanceManagement: React.FC<FinanceProps> = ({
                       <tr key={st.id} style={{ borderBottom: '1px solid var(--border)' }}>
                         <td style={{ padding: '0.75rem 1rem' }}>
                           <div style={{ fontWeight: 700 }}>{st.name}</div>
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{st.role} • {st.commissionRate}% pactado</div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                            {st.isChairRental ? `${st.role} • 🪑 Alquiler de Asiento` : `${st.role} • ${st.commissionRate}% pactado`}
+                          </div>
                         </td>
                         <td style={{ textAlign: 'center', padding: '0.75rem 0.5rem', fontWeight: 700 }}>{st.serviceCount}</td>
                         <td style={{ textAlign: 'right', padding: '0.75rem 0.75rem', fontWeight: 800, color: 'var(--success)' }}>${st.totalGenerated.toFixed(2)}</td>
                         <td style={{ textAlign: 'right', padding: '0.75rem 1rem', fontWeight: 800, color: 'var(--primary)' }}>
-                          ${st.commissionEarned.toFixed(2)}
+                          {st.isChairRental ? '100% Propio' : `$${st.commissionEarned.toFixed(2)}`}
                         </td>
                       </tr>
                     ))}

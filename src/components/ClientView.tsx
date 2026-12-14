@@ -5,7 +5,7 @@ import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
 import { ChatMessageContent } from './ChatMessageContent';
-import { TimeFormat, formatTimeDisplay, getBusinessHoursInfo, resolveTimeFormat } from '../lib/scheduleUtils';
+import { TimeFormat, formatTimeDisplay, getBusinessHoursInfo, isAppointmentOverdueNoShow, resolveAllowMultiBooking, resolveTimeFormat } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
 import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, encodeChatLocationToken, uploadOrderFile } from '../lib/orderFilesUtils';
@@ -39,6 +39,7 @@ interface BusinessData {
   isOpen: boolean;
   schedule?: any[];
   timeFormat?: TimeFormat;
+  allowMultiBooking?: boolean;
   customPromotions?: { id: string; title: string; subtitle?: string; badge?: string; link?: string; image_url?: string; is_active: boolean }[];
   showGlobalAds?: boolean;
   ownerEmail?: string | null;
@@ -112,7 +113,7 @@ const QueueItem: React.FC<{ item: any; isGlobalPaused: boolean; displayPos?: num
       <div style={{ flex: 1 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
           <p style={{ fontSize: '0.875rem', fontWeight: 800, color: item.isUser ? 'var(--primary)' : 'var(--text)', margin: 0 }}>
-            {item.label}
+            {item.isUser ? item.label : `Cliente #${displayPos ?? item.pos}`}
           </p>
           {showStaffBadge && item.staffName && (
             <span style={{ fontSize: '0.65rem', fontWeight: 700, background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border)', color: 'var(--text-muted)', padding: '0.1rem 0.45rem', borderRadius: '999px' }}>
@@ -149,7 +150,8 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const [isRegisteredUser, setIsRegisteredUser] = useState(false);
   const [futureAppointments, setFutureAppointments] = useState<any[]>([]);
   const [isGlobalPaused, setIsGlobalPaused] = useState(false);
-  const [queueItems, setQueueItems] = useState<any[]>([]);
+  const [rawQueueItems, setRawQueueItems] = useState<any[]>([]);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [businessStaff, setBusinessStaff] = useState<{ id: string; name: string; role: string; imageUrl?: string; isActive: boolean; isTitular?: boolean }[]>([]);
   const [selectedQueueStaffId, setSelectedQueueStaffId] = useState<string>('all');
   const [notFound, setNotFound] = useState(false);
@@ -371,47 +373,36 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
         // 3. Fetch All Appointments for registered users
         if (dbBusiness?.id) {
-          const today = new Date().toISOString().split('T')[0];
+          const startOfTodayIso = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
           const { data: allApts } = await supabase
             .from('appointments')
             .select('id, date_time, service_id, status, client_name')
             .eq('tenant_id', dbBusiness.id)
             .eq('client_user_id', session.user.id)
             .in('status', ['pending', 'waiting', 'attending', 'scheduled'])
+            .gte('date_time', startOfTodayIso)
             .order('date_time', { ascending: true });
 
           if (allApts && allApts.length > 0) {
-            // Split appointments into "Within 1 week" and "After 1 week"
             const now = new Date();
             const cutoff = new Date();
             cutoff.setDate(now.getDate() + 7);
             cutoff.setHours(23, 59, 59, 999);
 
-            const filteredApts = allApts.filter(a => {
-              const aptDate = new Date(a.date_time);
-              return aptDate > cutoff;
-            });
-
-            // Corto plazo (within 1 week) goes to the SmartTimer
-            const shortTermApt = allApts.find(a => {
-              const aptDate = new Date(a.date_time);
-              return aptDate <= cutoff;
-            });
+            const shortTermApt = allApts.find(a => new Date(a.date_time) <= cutoff);
 
             if (shortTermApt) {
               localStorage.setItem(`myturn_active_appointment_id_${dbBusiness.id}`, shortTermApt.id);
               setHasAppointment(true);
             } else {
-              // If no short term appointment, don't show the timer
               setHasAppointment(false);
             }
 
-            // Enrich with service name for display
             const { data: svcs } = await supabase.from('services').select('id, name').eq('tenant_id', dbBusiness.id);
             const svcMap: Record<string, string> = {};
             (svcs || []).forEach((s: any) => { svcMap[s.id] = s.name; });
-            
-            setFutureAppointments(filteredApts.map(a => ({
+
+            setFutureAppointments(allApts.map(a => ({
               ...a,
               serviceName: svcMap[a.service_id] || 'Servicio'
             })));
@@ -422,6 +413,35 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           }
         }
         setIsRegisteredUser(true);
+      } else if (dbBusiness?.id && sessionId) {
+        // Guest session: also load all active/replicated appointments created from this device
+        const startOfTodayIso = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
+        const { data: guestApts } = await supabase
+          .from('appointments')
+          .select('id, date_time, service_id, status, client_name')
+          .eq('tenant_id', dbBusiness.id)
+          .eq('session_id', sessionId)
+          .in('status', ['pending', 'waiting', 'attending', 'scheduled'])
+          .gte('date_time', startOfTodayIso)
+          .order('date_time', { ascending: true });
+
+        if (guestApts && guestApts.length > 0) {
+          const cutoff = new Date();
+          cutoff.setDate(cutoff.getDate() + 7);
+          cutoff.setHours(23, 59, 59, 999);
+          const shortTermApt = guestApts.find(a => new Date(a.date_time) <= cutoff);
+          if (shortTermApt) {
+            localStorage.setItem(`myturn_active_appointment_id_${dbBusiness.id}`, shortTermApt.id);
+            setHasAppointment(true);
+          }
+          const { data: svcs } = await supabase.from('services').select('id, name').eq('tenant_id', dbBusiness.id);
+          const svcMap: Record<string, string> = {};
+          (svcs || []).forEach((s: any) => { svcMap[s.id] = s.name; });
+          setFutureAppointments(guestApts.map(a => ({
+            ...a,
+            serviceName: svcMap[a.service_id] || 'Servicio'
+          })));
+        }
       }
     };
     fetchProfileAndAppointment();
@@ -591,6 +611,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             isOpen: tenant.is_open ?? true,
             schedule: tenant.schedule || [],
             timeFormat: resolveTimeFormat(tenant.lunch_break),
+            allowMultiBooking: resolveAllowMultiBooking(tenant.lunch_break),
             customPromotions: tenant.custom_promotions || [],
             showGlobalAds: tenant.show_global_ads ?? true,
             ownerEmail: tenant.owner_email || null,
@@ -667,7 +688,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         .from('appointments')
         .select('*')
         .eq('tenant_id', dbBusiness.id)
-        .in('status', ['pending', 'waiting', 'attending'])
+        .in('status', ['pending', 'waiting', 'arrived', 'attending', 'reschedule_pending'])
         .order('date_time', { ascending: true });
 
       const { data: svcs } = await supabase
@@ -737,18 +758,19 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
         const mappedQueue = currentQueue.map((d, index) => {
           const isAttending = d.status === 'attending';
-          const isArrived = d.arrived;
+          const isArrived = d.status === 'arrived' || Boolean(d.arrived);
           const isMyApt = d.id === myId;
           const matchedPro = activePros.find((p) => p.id === d.staff_id);
           
           return {
             id: d.id,
             pos: index + 1,
+            rawStatus: d.status,
             label: isMyApt 
               ? `Tú (${d.client_name.split(' (')[0]})` 
-              : `Cliente #${100 + index}`,
+              : `Cliente #${index + 1}`,
             time: new Date(d.date_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
-            status: d.status === 'pending' ? 'Por confirmar' : isAttending ? 'Siguiendo Turno...' : isArrived ? 'En sala de espera' : 'En espera',
+            status: d.status === 'reschedule_pending' ? 'Pendiente por reubicar' : d.status === 'pending' ? 'Por confirmar' : isAttending ? 'Siguiendo Turno...' : isArrived ? 'En sala de espera' : 'En espera',
             active: isAttending,
             arrived: isArrived || isAttending,
             isUser: isMyApt,
@@ -764,7 +786,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           };
         });
 
-        setQueueItems(mappedQueue);
+        setRawQueueItems(mappedQueue);
 
         // If the client has an active turn with a specific professional in a multi-pro business, auto-focus that pro's lane
         const myMapped = mappedQueue.find((q) => q.isUser);
@@ -830,13 +852,30 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
     };
   }, [dbBusiness?.id, fetchChatMessages]);
 
+  // Refresh clock every 15s so overdue unarrived turns drop out of active timers automatically
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Active queue strictly excludes overdue unarrived / reschedule_pending turns so they NEVER distort timers
+  const queueItems = React.useMemo(() => {
+    return rawQueueItems
+      .filter((item) => !isAppointmentOverdueNoShow({ status: item.rawStatus, arrived: item.arrived, date_time: item.date_time }, nowTick))
+      .map((item, idx) => ({
+        ...item,
+        pos: idx + 1,
+        label: item.isUser ? item.label : `Cliente #${idx + 1}`,
+      }));
+  }, [rawQueueItems, nowTick]);
+
   const getMyQueueInfo = () => {
     // For this prototype, we assume the user is NOT yet in the queue unless we have a 'local session' 
     // but we can calculate the general wait time
     const totalWait = queueItems.reduce((acc, item) => {
       let waitTime = item.duration || 30;
       if (item.active && item.started_at) {
-        const elapsedMinutes = Math.floor((new Date().getTime() - new Date(item.started_at).getTime()) / 60000);
+        const elapsedMinutes = Math.floor((nowTick - new Date(item.started_at).getTime()) / 60000);
         waitTime = Math.max(0, waitTime - elapsedMinutes);
       }
       return acc + waitTime;
@@ -850,11 +889,20 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
   const queueInfo = getMyQueueInfo();
   
-  // Logic for stalling: If the user's appointment (or first item in queue if user is first) is overdue and NOT being attended
+  // Check if the user's own appointment is overdue / pending relocation
   const myId = typeof window !== 'undefined' && dbBusiness?.id ? localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`) : null;
+  const myOverdueItem = React.useMemo(() => {
+    if (!myId) return null;
+    const found = rawQueueItems.find((q) => q.id === myId);
+    if (!found) return null;
+    return isAppointmentOverdueNoShow({ status: found.rawStatus, arrived: found.arrived, date_time: found.date_time }, nowTick)
+      ? found
+      : null;
+  }, [rawQueueItems, myId, nowTick]);
+
   const myActiveItem = queueItems.find(q => q.id === myId);
-  const targetItemForStall = myActiveItem || queueItems[0];
-  const isQueueStalled = !!(targetItemForStall && !targetItemForStall.active && new Date().getTime() > new Date(targetItemForStall.date_time).getTime());
+  // Only mark stalled when a client who actually arrived is waiting past their hour (never because of an absent no-show)
+  const isQueueStalled = !!(myActiveItem && myActiveItem.arrived && !myActiveItem.active && nowTick > new Date(myActiveItem.date_time).getTime());
 
   const handleSaveToHub = async () => {
     if (!dbBusiness || !linkData.name) return;
@@ -946,23 +994,25 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
           onSuccess={async () => {
             setShowBooking(false);
             setHasAppointment(true);
-            // Re-fetch all appointments so the new one appears in "Mis Citas"
-            if (isRegisteredUser && dbBusiness?.id) {
+            // Re-fetch all active appointments (registered user or guest session) so all new/replicated dates appear in "Mis Citas"
+            if (dbBusiness?.id) {
               const { data: { session } } = await supabase.auth.getSession();
-              if (session?.user) {
-                const { data: allApts } = await supabase
-                  .from('appointments')
-                  .select('id, date_time, service_id, status, client_name')
-                  .eq('tenant_id', dbBusiness.id)
-                  .eq('client_user_id', session.user.id)
-                  .in('status', ['pending', 'waiting', 'attending', 'scheduled'])
-                  .order('date_time', { ascending: true });
-                if (allApts) {
-                  const { data: svcs } = await supabase.from('services').select('id, name').eq('tenant_id', dbBusiness.id);
-                  const svcMap: Record<string, string> = {};
-                  (svcs || []).forEach((s: any) => { svcMap[s.id] = s.name; });
-                  setFutureAppointments(allApts.map(a => ({ ...a, serviceName: svcMap[a.service_id] || 'Servicio' })));
-                }
+              const startOfTodayIso = new Date(new Date().setHours(0, 0, 0, 0)).toISOString();
+              const baseQuery = supabase
+                .from('appointments')
+                .select('id, date_time, service_id, status, client_name')
+                .eq('tenant_id', dbBusiness.id)
+                .in('status', ['pending', 'waiting', 'attending', 'scheduled'])
+                .gte('date_time', startOfTodayIso)
+                .order('date_time', { ascending: true });
+              const { data: allApts } = session?.user
+                ? await baseQuery.eq('client_user_id', session.user.id)
+                : await baseQuery.eq('session_id', sessionId);
+              if (allApts) {
+                const { data: svcs } = await supabase.from('services').select('id, name').eq('tenant_id', dbBusiness.id);
+                const svcMap: Record<string, string> = {};
+                (svcs || []).forEach((s: any) => { svcMap[s.id] = s.name; });
+                setFutureAppointments(allApts.map(a => ({ ...a, serviceName: svcMap[a.service_id] || 'Servicio' })));
               }
             }
           }}
@@ -1553,6 +1603,70 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             </div>
           )}
 
+          {/* If the client's own turn passed its scheduled time without arrival, show Pending Relocation card instead of SmartTimer */}
+          {myOverdueItem ? (
+            <div
+              className="card"
+              style={{
+                borderRadius: '20px',
+                padding: '1.4rem 1.25rem',
+                background: 'linear-gradient(180deg, rgba(245,158,11,0.12) 0%, rgba(24,24,27,0.98) 100%)',
+                border: '1px solid rgba(245,158,11,0.5)',
+                textAlign: 'center',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.75rem',
+                alignItems: 'center',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 900,
+                  letterSpacing: '0.06em',
+                  textTransform: 'uppercase',
+                  padding: '0.25rem 0.8rem',
+                  borderRadius: '999px',
+                  background: 'rgba(245,158,11,0.2)',
+                  color: '#fbbf24',
+                  border: '1px solid rgba(245,158,11,0.45)',
+                }}
+              >
+                ⏳ Pendiente por Reubicar
+              </span>
+              <h4 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 900, color: '#ffffff' }}>
+                Tu hora asignada ({formatTimeDisplay(myOverdueItem.time, business?.timeFormat || '12h')}) ya pasó
+              </h4>
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'rgba(255,255,255,0.72)', lineHeight: 1.45, maxWidth: '420px' }}>
+                No se registró tu llegada a tiempo. Tu turno pasó a estado <strong>pendiente</strong> para que el negocio pueda ubicarte en otro espacio disponible sin afectar el reloj del resto de la fila.
+              </p>
+              <div style={{ display: 'flex', gap: '0.55rem', width: '100%', flexWrap: 'wrap', marginTop: '0.2rem' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowChat(true);
+                    setUnreadCount(0);
+                    localStorage.setItem('myturn_chat_last_seen', new Date().toISOString());
+                  }}
+                  className="btn btn-primary"
+                  style={{ flex: 1, padding: '0.72rem 1rem', fontWeight: 800, fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+                >
+                  <MessageSquare size={16} /> Avisar por Chat
+                </button>
+                {business.bookingMode !== 'manual' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowBooking(true)}
+                    className="btn btn-outline"
+                    style={{ flex: 1, padding: '0.72rem 1rem', fontWeight: 800, fontSize: '0.84rem', borderColor: 'rgba(245,158,11,0.45)', color: 'var(--primary)' }}
+                  >
+                    Reservar otro horario
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Minimalist "TU PRÓXIMA CITA" Card */}
           {(() => {
             const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
@@ -1836,6 +1950,34 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               return getLocalDateStr(new Date(item.date_time)) === getLocalDateStr();
             })()}
           />
+            </>
+          )}
+
+          {/* Allow booking another appointment or replicating more days ONLY when enabled by business owner */}
+          {business.bookingMode !== 'manual' && business.allowMultiBooking && (
+            <button
+              type="button"
+              onClick={() => setShowBooking(true)}
+              className="btn btn-outline"
+              style={{
+                width: '100%',
+                padding: '0.85rem 1rem',
+                borderRadius: '14px',
+                borderColor: 'rgba(245,158,11,0.45)',
+                background: 'rgba(245,158,11,0.08)',
+                color: 'var(--primary)',
+                fontWeight: 800,
+                fontSize: '0.88rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.45rem',
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={17} /> Agendar otra cita o replicar en más días
+            </button>
+          )}
 
           {/* Waiting Room Promotions & Sponsors Banner */}
           {(() => {
@@ -2356,14 +2498,14 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         </div>
       </section>
 
-      {/* Mis Citas Futuras (Largo Plazo) — registered users only */}
-      {isRegisteredUser && futureAppointments.length > 0 && (
+      {/* Mis Citas Agendadas (Múltiples / Replicadas / Futuras) */}
+      {futureAppointments.length > 0 && (
         <section className="card" style={{ padding: isSmallScreen ? '1rem' : '1.5rem', border: '1px solid var(--border)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <h3 style={{ fontSize: '1.125rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-              <Calendar size={20} color="var(--primary)" /> Agenda: Citas
+              <Calendar size={20} color="var(--primary)" /> Mis Citas ({futureAppointments.length})
             </h3>
-            {business.bookingMode !== 'manual' && (
+            {business.bookingMode !== 'manual' && business.allowMultiBooking && (
               <button
                 onClick={() => setShowBooking(true)}
                 style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', background: 'var(--primary)', border: 'none', borderRadius: 'var(--radius-md)', padding: '0.4rem 0.8rem', fontWeight: 800, fontSize: '0.78rem', color: '#000', cursor: 'pointer' }}

@@ -11,7 +11,7 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.ts',
       registerType: 'autoUpdate',
-      includeAssets: ['logo-myturn.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+      includeAssets: ['apple-touch-icon.png', 'logo-myturn.png', 'pwa-192x192.png', 'pwa-512x512.png'],
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp}'],
       },

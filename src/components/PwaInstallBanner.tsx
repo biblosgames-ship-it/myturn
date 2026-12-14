@@ -22,14 +22,15 @@ export function isAppInstalledStandalone(): boolean {
 
 function detectEnvironment() {
   if (typeof navigator === 'undefined') {
-    return { isIOS: false, isAndroid: false, isInAppBrowser: false, isMobile: false };
+    return { isIOS: false, isIOSChrome: false, isAndroid: false, isInAppBrowser: false, isMobile: false };
   }
   const ua = navigator.userAgent || '';
   const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isIOSChrome = isIOS && /CriOS/i.test(ua);
   const isAndroid = /Android/i.test(ua);
   const isInAppBrowser = /FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger|TikTok|BytedanceWebview|wv\)/i.test(ua);
   const isMobile = isIOS || isAndroid || /Mobile/i.test(ua);
-  return { isIOS, isAndroid, isInAppBrowser, isMobile };
+  return { isIOS, isIOSChrome, isAndroid, isInAppBrowser, isMobile };
 }
 
 export const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({
@@ -263,7 +264,10 @@ export const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem', padding: '0.75rem', borderRadius: '12px', background: 'var(--background)', border: '1px solid var(--border)' }}>
                   <Share size={19} color="#38bdf8" style={{ flexShrink: 0, marginTop: '2px' }} />
                   <span>
-                    <strong>Paso 1:</strong> Toca el botón <strong>Compartir</strong> (el cuadrado con la flecha hacia arriba) en la barra inferior de Safari.
+                    <strong>Paso 1:</strong> Toca el botón <strong>Compartir</strong> (el cuadrado con la flecha hacia arriba){' '}
+                    {env.isIOSChrome
+                      ? 'en la barra superior derecha de Chrome.'
+                      : 'en la barra inferior de Safari.'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.65rem', padding: '0.75rem', borderRadius: '12px', background: 'var(--background)', border: '1px solid var(--border)' }}>

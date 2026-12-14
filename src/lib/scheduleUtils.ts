@@ -1,5 +1,14 @@
 export type TimeFormat = '12h' | '24h';
 
+export interface BlockedTimeSlot {
+  id: string;
+  date: string; // YYYY-MM-DD
+  allDay: boolean;
+  start?: string; // HH:mm (24h)
+  end?: string; // HH:mm (24h)
+  reason?: string;
+}
+
 export interface ScheduleDayItem {
   day: string;
   isOpen: boolean;
@@ -11,6 +20,94 @@ export function resolveTimeFormat(lunchBreak?: any): TimeFormat {
     return '24h';
   }
   return '12h';
+}
+
+export function resolveAllowMultiBooking(lunchBreak?: any): boolean {
+  return Boolean(lunchBreak && typeof lunchBreak === 'object' && lunchBreak.allowMultiBooking === true);
+}
+
+/**
+ * Returns true when an appointment passed its scheduled time and the client never arrived
+ * (or was explicitly moved to 'reschedule_pending'). Such turns must NOT affect timers or
+ * active queue wait calculations and should be relocated by the business owner.
+ */
+export function isAppointmentOverdueNoShow(
+  apt: {
+    status?: string | null;
+    arrived?: boolean | null;
+    date_time?: string | null;
+    date?: string | null;
+    time?: string | null;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  const st = (apt.status || '').toLowerCase();
+  if (st === 'reschedule_pending') return true;
+  if (st !== 'waiting') return false;
+  if (apt.arrived) return false;
+
+  let scheduledMs = NaN;
+  if (apt.date_time) {
+    scheduledMs = new Date(apt.date_time).getTime();
+  } else if (apt.date && apt.time) {
+    scheduledMs = new Date(`${apt.date}T${apt.time}:00`).getTime();
+  }
+  if (Number.isNaN(scheduledMs)) return false;
+
+  return scheduledMs < nowMs;
+}
+
+export function resolveBlockedSlots(lunchBreak?: any): BlockedTimeSlot[] {
+  if (!lunchBreak || typeof lunchBreak !== 'object' || !Array.isArray(lunchBreak.blockedSlots)) {
+    return [];
+  }
+  return lunchBreak.blockedSlots
+    .filter((b: any) => b && typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date))
+    .map((b: any, idx: number) => ({
+      id: typeof b.id === 'string' && b.id ? b.id : `blk-${b.date}-${idx}`,
+      date: b.date,
+      allDay: Boolean(b.allDay),
+      start: typeof b.start === 'string' ? parseTimeTo24h(b.start) : undefined,
+      end: typeof b.end === 'string' ? parseTimeTo24h(b.end) : undefined,
+      reason: typeof b.reason === 'string' ? b.reason : '',
+    }))
+    .sort((a: BlockedTimeSlot, b: BlockedTimeSlot) =>
+      `${a.date} ${a.start || '00:00'}`.localeCompare(`${b.date} ${b.start || '00:00'}`)
+    );
+}
+
+export function getBlockedSlotsForDate(lunchBreak: any, dateStr: string): BlockedTimeSlot[] {
+  if (!dateStr) return [];
+  return resolveBlockedSlots(lunchBreak).filter((b) => b.date === dateStr);
+}
+
+export function isDateFullyBlocked(lunchBreak: any, dateStr: string): BlockedTimeSlot | null {
+  const blocks = getBlockedSlotsForDate(lunchBreak, dateStr);
+  return blocks.find((b) => b.allDay) || null;
+}
+
+export function isTimeSlotBlocked(
+  lunchBreak: any,
+  dateStr: string,
+  slotStartMin: number,
+  slotEndMin: number
+): BlockedTimeSlot | null {
+  const blocks = getBlockedSlotsForDate(lunchBreak, dateStr);
+  for (const b of blocks) {
+    if (b.allDay) return b;
+    if (b.start && b.end) {
+      const [bsH, bsM] = b.start.split(':').map(Number);
+      const [beH, beM] = b.end.split(':').map(Number);
+      if (!Number.isNaN(bsH) && !Number.isNaN(bsM) && !Number.isNaN(beH) && !Number.isNaN(beM)) {
+        const blockStart = bsH * 60 + bsM;
+        const blockEnd = beH * 60 + beM;
+        if (blockEnd > blockStart && slotStartMin < blockEnd && slotEndMin > blockStart) {
+          return b;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 export function parseTimeTo24h(raw?: string | null): string {
