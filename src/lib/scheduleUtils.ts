@@ -297,3 +297,231 @@ export function getBusinessHoursInfo(
     weekRows
   };
 }
+
+export interface TodayAvailabilityResult {
+  todayDateStr: string;
+  todayFormatted: string;
+  availableCount: number;
+  nextAvailableTime: string | null;
+  isClosedToday: boolean;
+  isFullyBlockedToday: boolean;
+  blockedReason?: string;
+}
+
+/**
+ * Computes the REAL remaining available booking slots strictly for TODAY,
+ * respecting open schedule, booking_end_time cutoff, lunch break, owner blocked slots,
+ * active staff count/assignment, and today's active non-overdue appointments.
+ */
+export function computeTodayAvailability(params: {
+  schedule?: any[] | null;
+  lunchBreak?: any;
+  services?: { duration?: number; duration_minutes?: number; capacity?: number }[];
+  staff?: { id: string; isActive?: boolean; accessRole?: string }[];
+  todayAppointments?: { date_time: string; staff_id?: string | null; duration?: number; rawStatus?: string; status?: string; arrived?: boolean }[];
+  nowDate?: Date;
+  staffId?: string | null;
+}): TodayAvailabilityResult {
+  const now = params.nowDate || new Date();
+  const nowMs = now.getTime();
+  const todayDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const rawFormatted = now.toLocaleDateString('es-ES', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+  const todayFormatted = rawFormatted.charAt(0).toUpperCase() + rawFormatted.slice(1);
+
+  const fullBlock = isDateFullyBlocked(params.lunchBreak, todayDateStr);
+  if (fullBlock) {
+    return {
+      todayDateStr,
+      todayFormatted,
+      availableCount: 0,
+      nextAvailableTime: null,
+      isClosedToday: false,
+      isFullyBlockedToday: true,
+      blockedReason: fullBlock.reason || undefined,
+    };
+  }
+
+  const schedule = Array.isArray(params.schedule) ? params.schedule : [];
+  if (schedule.length === 0) {
+    return {
+      todayDateStr,
+      todayFormatted,
+      availableCount: 0,
+      nextAvailableTime: null,
+      isClosedToday: false,
+      isFullyBlockedToday: false,
+    };
+  }
+
+  const dayNameRaw = now.toLocaleDateString('es-ES', { weekday: 'long' });
+  const targetDayNorm = normalizeDayName(dayNameRaw);
+  const daySched = schedule.find((s: any) => normalizeDayName(s?.day || '') === targetDayNorm);
+
+  if (!daySched || !daySched.isOpen || !daySched.hours) {
+    return {
+      todayDateStr,
+      todayFormatted,
+      availableCount: 0,
+      nextAvailableTime: null,
+      isClosedToday: true,
+      isFullyBlockedToday: false,
+    };
+  }
+
+  // Determine slot duration step consistently with BookingFlow
+  const svcs = Array.isArray(params.services) ? params.services : [];
+  let stepMinutes = 30;
+  if (svcs.length > 0) {
+    const avg = svcs.reduce((sum, s) => sum + (s.duration || s.duration_minutes || 30), 0) / svcs.length;
+    const sensible = [10, 15, 20, 25, 30, 45, 60];
+    stepMinutes = sensible.reduce((prev, curr) => (Math.abs(curr - avg) < Math.abs(prev - avg) ? curr : prev));
+  }
+
+  const { start: startHStr, end: endHStr } = splitHoursRange(daySched.hours);
+  const [startH, startM] = startHStr.split(':').map(Number);
+  const [endH, endM] = endHStr.split(':').map(Number);
+  if ([startH, startM, endH, endM].some(Number.isNaN)) {
+    return {
+      todayDateStr,
+      todayFormatted,
+      availableCount: 0,
+      nextAvailableTime: null,
+      isClosedToday: true,
+      isFullyBlockedToday: false,
+    };
+  }
+
+  let endTotalMinutes = endH * 60 + endM;
+  if (daySched.booking_end_time) {
+    const [lh, lm] = String(daySched.booking_end_time).split(':').map(Number);
+    if (!Number.isNaN(lh) && !Number.isNaN(lm)) {
+      endTotalMinutes = Math.min(endTotalMinutes, lh * 60 + lm);
+    }
+  }
+
+  // Lunch break check
+  let lunchStart = -1;
+  let lunchEnd = -1;
+  const lunch = params.lunchBreak;
+  const isLunchEnabled = Boolean(lunch && (lunch.enabled ?? lunch.isOpen));
+  const lunchAppliesToday =
+    isLunchEnabled &&
+    (!Array.isArray(lunch.days) || lunch.days.some((d: string) => normalizeDayName(d) === targetDayNorm));
+  if (lunchAppliesToday && lunch.start && lunch.end) {
+    const [lsH, lsM] = String(lunch.start).split(':').map(Number);
+    const [leH, leM] = String(lunch.end).split(':').map(Number);
+    if (![lsH, lsM, leH, leM].some(Number.isNaN)) {
+      lunchStart = lsH * 60 + lsM;
+      lunchEnd = leH * 60 + leM;
+    }
+  }
+
+  const nowTotalMin = now.getHours() * 60 + now.getMinutes();
+  const candidateSlots: number[] = [];
+  let cur = startH * 60 + startM;
+
+  while (cur + stepMinutes <= endTotalMinutes) {
+    const slotEnd = cur + stepMinutes;
+    if (lunchStart >= 0 && lunchEnd > lunchStart && cur < lunchEnd && slotEnd > lunchStart) {
+      cur = lunchEnd > cur ? lunchEnd : cur + stepMinutes;
+      continue;
+    }
+    const manualBlock = isTimeSlotBlocked(lunch, todayDateStr, cur, slotEnd);
+    if (manualBlock) {
+      if (manualBlock.end) {
+        const [beH, beM] = manualBlock.end.split(':').map(Number);
+        const blockEndMin = !Number.isNaN(beH) && !Number.isNaN(beM) ? beH * 60 + beM : cur + stepMinutes;
+        cur = blockEndMin > cur ? blockEndMin : cur + stepMinutes;
+      } else {
+        cur += stepMinutes;
+      }
+      continue;
+    }
+    if (cur > nowTotalMin) {
+      candidateSlots.push(cur);
+    }
+    cur += stepMinutes;
+  }
+
+  if (candidateSlots.length === 0) {
+    return {
+      todayDateStr,
+      todayFormatted,
+      availableCount: 0,
+      nextAvailableTime: null,
+      isClosedToday: false,
+      isFullyBlockedToday: false,
+    };
+  }
+
+  // Active professionals to check
+  const allActivePros = (params.staff || []).filter((s) => s.isActive !== false && s.accessRole !== 'receptionist');
+  const prosToCheck = params.staffId
+    ? allActivePros.filter((s) => s.id === params.staffId)
+    : allActivePros.length > 0
+    ? allActivePros
+    : [{ id: '__default__', isActive: true }];
+
+  if (prosToCheck.length === 0) {
+    return {
+      todayDateStr,
+      todayFormatted,
+      availableCount: 0,
+      nextAvailableTime: null,
+      isClosedToday: false,
+      isFullyBlockedToday: false,
+    };
+  }
+
+  // Active appointments strictly for TODAY
+  const activeTodayApts = (params.todayAppointments || []).filter((a) => {
+    const d = new Date(a.date_time);
+    const dStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (dStr !== todayDateStr) return false;
+    const st = a.rawStatus || a.status || 'waiting';
+    if (st === 'cancelled' || st === 'finished') return false;
+    return true;
+  });
+
+  let availableCount = 0;
+  let earliestMin: number | null = null;
+
+  for (const pro of prosToCheck) {
+    const proApts = activeTodayApts.filter((a) =>
+      pro.id === '__default__' ? true : !a.staff_id || a.staff_id === pro.id
+    );
+    for (const slotStart of candidateSlots) {
+      const slotEnd = slotStart + stepMinutes;
+      const busy = proApts.some((a) => {
+        const ad = new Date(a.date_time);
+        const aStart = ad.getHours() * 60 + ad.getMinutes();
+        const aEnd = aStart + (a.duration || 30);
+        return aStart < slotEnd && aEnd > slotStart;
+      });
+      if (!busy) {
+        availableCount += 1;
+        if (earliestMin === null || slotStart < earliestMin) {
+          earliestMin = slotStart;
+        }
+      }
+    }
+  }
+
+  const nextAvailableTime =
+    earliestMin !== null
+      ? `${String(Math.floor(earliestMin / 60)).padStart(2, '0')}:${String(earliestMin % 60).padStart(2, '0')}`
+      : null;
+
+  return {
+    todayDateStr,
+    todayFormatted,
+    availableCount,
+    nextAvailableTime,
+    isClosedToday: false,
+    isFullyBlockedToday: false,
+  };
+}

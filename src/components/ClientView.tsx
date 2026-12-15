@@ -5,7 +5,7 @@ import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
 import { ChatMessageContent } from './ChatMessageContent';
-import { TimeFormat, formatTimeDisplay, getBusinessHoursInfo, isAppointmentOverdueNoShow, resolveAllowMultiBooking, resolveTimeFormat } from '../lib/scheduleUtils';
+import { TimeFormat, computeTodayAvailability, formatTimeDisplay, getBusinessHoursInfo, resolveAllowMultiBooking, resolveTimeFormat } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
 import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, encodeChatLocationToken, uploadOrderFile } from '../lib/orderFilesUtils';
@@ -38,6 +38,7 @@ interface BusinessData {
   slogan?: string;
   isOpen: boolean;
   schedule?: any[];
+  lunchBreak?: any;
   timeFormat?: TimeFormat;
   allowMultiBooking?: boolean;
   customPromotions?: { id: string; title: string; subtitle?: string; badge?: string; link?: string; image_url?: string; is_active: boolean }[];
@@ -151,7 +152,12 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
   const [futureAppointments, setFutureAppointments] = useState<any[]>([]);
   const [isGlobalPaused, setIsGlobalPaused] = useState(false);
   const [rawQueueItems, setRawQueueItems] = useState<any[]>([]);
+  const [myBookedAptFallback, setMyBookedAptFallback] = useState<any | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [waitlistAlert, setWaitlistAlert] = useState<{ date: string; staffId: string | null; expiresAt: string } | null>(null);
+  const [isActivatingWaitlist, setIsActivatingWaitlist] = useState(false);
+  const [spotFreedBanner, setSpotFreedBanner] = useState<{ count: number; nextTime: string | null } | null>(null);
+  const prevAvailableCountRef = React.useRef<number | null>(null);
   const [businessStaff, setBusinessStaff] = useState<{ id: string; name: string; role: string; imageUrl?: string; isActive: boolean; isTitular?: boolean }[]>([]);
   const [selectedQueueStaffId, setSelectedQueueStaffId] = useState<string>('all');
   const [notFound, setNotFound] = useState(false);
@@ -610,6 +616,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             slogan: tenant.slogan || '',
             isOpen: tenant.is_open ?? true,
             schedule: tenant.schedule || [],
+            lunchBreak: tenant.lunch_break || null,
             timeFormat: resolveTimeFormat(tenant.lunch_break),
             allowMultiBooking: resolveAllowMultiBooking(tenant.lunch_break),
             customPromotions: tenant.custom_promotions || [],
@@ -720,26 +727,49 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
       setBusinessStaff(activePros);
 
       if (appts) {
-        const now = new Date();
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
 
-        const cutoff = new Date();
-        cutoff.setDate(now.getDate() + 7);
-        cutoff.setHours(23, 59, 59, 999);
+        const endOfToday = new Date();
+        endOfToday.setHours(23, 59, 59, 999);
 
-        // "La Cola" only shows up to 1 week and strictly from today onwards (excludes stale appointments from previous days)
+        // "La Cola" strictly shows TODAY's appointments ONLY (never future days!)
         const currentQueue = appts.filter(a => {
           const aptDate = new Date(a.date_time);
-          return aptDate >= startOfToday && aptDate <= cutoff;
+          return aptDate >= startOfToday && aptDate <= endOfToday;
         });
 
         const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
 
-        // Check if user's saved appointment has finished or been cancelled
+        // Keep track of user's own booked appointment even if it is for a future day (without showing future days in today's live queue)
         if (myId) {
-          const isStillInQueue = currentQueue.some(q => q.id === myId);
-          if (!isStillInQueue) {
+          const matchedInAll = appts.find((a) => a.id === myId);
+          if (matchedInAll) {
+            const isAttending = matchedInAll.status === 'attending';
+            const isArrived = matchedInAll.status === 'arrived' || Boolean(matchedInAll.arrived);
+            const matchedPro = activePros.find((p) => p.id === matchedInAll.staff_id);
+            setMyBookedAptFallback({
+              id: matchedInAll.id,
+              pos: 1,
+              rawStatus: matchedInAll.status,
+              label: `Tú (${matchedInAll.client_name.split(' (')[0]})`,
+              time: new Date(matchedInAll.date_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
+              status: matchedInAll.status === 'pending' ? 'Por confirmar' : isAttending ? 'Siguiendo Turno...' : isArrived ? 'En sala de espera' : 'En espera',
+              active: isAttending,
+              arrived: isArrived || isAttending,
+              isUser: true,
+              service_id: matchedInAll.service_id,
+              staff_id: matchedInAll.staff_id || null,
+              staffName: matchedPro?.name || null,
+              staffAvatar: matchedPro?.imageUrl || null,
+              date_time: matchedInAll.date_time,
+              started_at: matchedInAll.started_at,
+              duration: svcs?.find(s => s.id === matchedInAll.service_id)?.duration_minutes || 30,
+              source: matchedInAll.source || 'online',
+              acceptsEarlyAdvance: matchedInAll.custom_form_responses?._time_mode === 'flexible'
+            });
+          } else {
+            setMyBookedAptFallback(null);
             const { data: myAptData } = await supabase
               .from('appointments')
               .select('id, status')
@@ -754,6 +784,8 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               }
             }
           }
+        } else {
+          setMyBookedAptFallback(null);
         }
 
         const mappedQueue = currentQueue.map((d, index) => {
@@ -770,7 +802,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               ? `Tú (${d.client_name.split(' (')[0]})` 
               : `Cliente #${index + 1}`,
             time: new Date(d.date_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
-            status: d.status === 'reschedule_pending' ? 'Pendiente por reubicar' : d.status === 'pending' ? 'Por confirmar' : isAttending ? 'Siguiendo Turno...' : isArrived ? 'En sala de espera' : 'En espera',
+            status: d.status === 'pending' ? 'Por confirmar' : isAttending ? 'Siguiendo Turno...' : isArrived ? 'En sala de espera' : 'En espera',
             active: isAttending,
             arrived: isArrived || isAttending,
             isUser: isMyApt,
@@ -817,7 +849,14 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
     }, (payload) => {
       if (payload.new) {
         const updated = payload.new as any;
-        setDbBusiness(prev => prev ? ({ ...prev, isOpen: updated.is_open ?? true }) : null);
+        setDbBusiness(prev => prev ? ({
+          ...prev,
+          isOpen: updated.is_open ?? true,
+          schedule: updated.schedule ?? prev.schedule,
+          lunchBreak: updated.lunch_break ?? prev.lunchBreak,
+          timeFormat: updated.lunch_break !== undefined ? resolveTimeFormat(updated.lunch_break) : prev.timeFormat,
+          allowMultiBooking: updated.lunch_break !== undefined ? resolveAllowMultiBooking(updated.lunch_break) : prev.allowMultiBooking,
+        }) : null);
         if (updated.is_paused !== undefined) setIsGlobalPaused(updated.is_paused);
       }
     }).subscribe();
@@ -858,16 +897,145 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
     return () => window.clearInterval(id);
   }, []);
 
-  // Active queue strictly excludes overdue unarrived / reschedule_pending turns so they NEVER distort timers
+  // Load same-day waitlist alert (auto-expires as soon as the calendar day ends)
+  useEffect(() => {
+    if (!dbBusiness?.id) {
+      setWaitlistAlert(null);
+      return;
+    }
+    const todayKey = getLocalDateStr();
+    const storageKey = `myturn_waitlist_alert_${dbBusiness.id}`;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) {
+        setWaitlistAlert(null);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.date === todayKey && (!parsed.expiresAt || new Date(parsed.expiresAt).getTime() > Date.now())) {
+        setWaitlistAlert(parsed);
+      } else {
+        // Expired at end of previous day — purge cleanly
+        localStorage.removeItem(storageKey);
+        setWaitlistAlert(null);
+      }
+    } catch {
+      localStorage.removeItem(storageKey);
+      setWaitlistAlert(null);
+    }
+  }, [dbBusiness?.id, nowTick]);
+
+  // Compute REAL remaining availability strictly for TODAY
+  const todayAvailability = React.useMemo(() => {
+    return computeTodayAvailability({
+      schedule: dbBusiness?.schedule,
+      lunchBreak: dbBusiness?.lunchBreak,
+      services: dbBusiness?.services,
+      staff: businessStaff,
+      todayAppointments: rawQueueItems,
+      nowDate: new Date(nowTick),
+      staffId: selectedQueueStaffId !== 'all' ? selectedQueueStaffId : null,
+    });
+  }, [dbBusiness?.schedule, dbBusiness?.lunchBreak, dbBusiness?.services, businessStaff, rawQueueItems, nowTick, selectedQueueStaffId]);
+
+  // Detect live spot freed TODAY when client has an active same-day waitlist alert
+  useEffect(() => {
+    const curCount = todayAvailability.availableCount;
+    const prevCount = prevAvailableCountRef.current;
+    prevAvailableCountRef.current = curCount;
+
+    if (
+      waitlistAlert &&
+      waitlistAlert.date === getLocalDateStr() &&
+      prevCount !== null &&
+      prevCount === 0 &&
+      curCount > 0
+    ) {
+      setSpotFreedBanner({ count: curCount, nextTime: todayAvailability.nextAvailableTime });
+      try {
+        if ('vibrate' in navigator) navigator.vibrate([200, 100, 200]);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification(`🎉 ¡Se liberó un espacio hoy en ${dbBusiness?.name || 'Mi Turno'}!`, {
+            body: `Hay ${curCount} turno${curCount > 1 ? 's' : ''} disponible${curCount > 1 ? 's' : ''} hoy${todayAvailability.nextAvailableTime ? ` (desde las ${formatTimeDisplay(todayAvailability.nextAvailableTime, dbBusiness?.timeFormat || '12h')})` : ''}. ¡Agenda ahora!`,
+            icon: '/pwa-192x192.png',
+          });
+        }
+      } catch {
+        // ignore notification API errors
+      }
+    }
+  }, [todayAvailability.availableCount, todayAvailability.nextAvailableTime, waitlistAlert, dbBusiness?.name, dbBusiness?.timeFormat]);
+
+  const handleToggleTodayWaitlist = async () => {
+    if (!dbBusiness?.id) return;
+    const todayKey = getLocalDateStr();
+    const storageKey = `myturn_waitlist_alert_${dbBusiness.id}`;
+
+    if (waitlistAlert && waitlistAlert.date === todayKey) {
+      localStorage.removeItem(storageKey);
+      setWaitlistAlert(null);
+      setSpotFreedBanner(null);
+      try {
+        await supabase
+          .from('waitlist_alerts')
+          .delete()
+          .eq('tenant_id', dbBusiness.id)
+          .eq('session_id', sessionId)
+          .eq('alert_date', todayKey);
+      } catch {
+        // graceful fallback if migration v73 not yet applied
+      }
+      return;
+    }
+
+    setIsActivatingWaitlist(true);
+    try {
+      const endOfToday = new Date();
+      endOfToday.setHours(23, 59, 59, 999);
+      const expiresAt = endOfToday.toISOString();
+      const targetStaff = selectedQueueStaffId !== 'all' ? selectedQueueStaffId : null;
+
+      // Subscribe device to Web Push so they get alerted even if they close the tab
+      await subscribeDeviceToPush({
+        tenantId: dbBusiness.id,
+        sessionId,
+        clientName: linkData.name || undefined,
+        clientPhone: linkData.contact || undefined,
+      }).catch(() => null);
+
+      const alertRecord = { date: todayKey, staffId: targetStaff, expiresAt };
+      localStorage.setItem(storageKey, JSON.stringify(alertRecord));
+      setWaitlistAlert(alertRecord);
+
+      try {
+        await supabase.from('waitlist_alerts').upsert(
+          {
+            tenant_id: dbBusiness.id,
+            staff_id: targetStaff,
+            session_id: sessionId,
+            client_name: linkData.name || null,
+            alert_date: todayKey,
+            expires_at: expiresAt,
+            notified: false,
+          },
+          { onConflict: 'tenant_id,session_id,alert_date' }
+        );
+      } catch {
+        // graceful fallback if migration v73 hasn't been executed yet
+      }
+    } finally {
+      setIsActivatingWaitlist(false);
+    }
+  };
+
+  // Active queue for today (owner manually removes no-shows from the dashboard)
   const queueItems = React.useMemo(() => {
-    return rawQueueItems
-      .filter((item) => !isAppointmentOverdueNoShow({ status: item.rawStatus, arrived: item.arrived, date_time: item.date_time }, nowTick))
-      .map((item, idx) => ({
-        ...item,
-        pos: idx + 1,
-        label: item.isUser ? item.label : `Cliente #${idx + 1}`,
-      }));
-  }, [rawQueueItems, nowTick]);
+    return rawQueueItems.map((item, idx) => ({
+      ...item,
+      pos: idx + 1,
+      label: item.isUser ? item.label : `Cliente #${idx + 1}`,
+    }));
+  }, [rawQueueItems]);
 
   const getMyQueueInfo = () => {
     // For this prototype, we assume the user is NOT yet in the queue unless we have a 'local session' 
@@ -889,20 +1057,10 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
   const queueInfo = getMyQueueInfo();
   
-  // Check if the user's own appointment is overdue / pending relocation
   const myId = typeof window !== 'undefined' && dbBusiness?.id ? localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`) : null;
-  const myOverdueItem = React.useMemo(() => {
-    if (!myId) return null;
-    const found = rawQueueItems.find((q) => q.id === myId);
-    if (!found) return null;
-    return isAppointmentOverdueNoShow({ status: found.rawStatus, arrived: found.arrived, date_time: found.date_time }, nowTick)
-      ? found
-      : null;
-  }, [rawQueueItems, myId, nowTick]);
-
-  const myActiveItem = queueItems.find(q => q.id === myId);
-  // Only mark stalled when a client who actually arrived is waiting past their hour (never because of an absent no-show)
-  const isQueueStalled = !!(myActiveItem && myActiveItem.arrived && !myActiveItem.active && nowTick > new Date(myActiveItem.date_time).getTime());
+  const myActiveItem = queueItems.find(q => q.id === myId) || (myBookedAptFallback && myBookedAptFallback.id === myId ? myBookedAptFallback : undefined);
+  const targetItemForStall = myActiveItem || queueItems[0];
+  const isQueueStalled = !!(targetItemForStall && !targetItemForStall.active && nowTick > new Date(targetItemForStall.date_time).getTime());
 
   const handleSaveToHub = async () => {
     if (!dbBusiness || !linkData.name) return;
@@ -1603,74 +1761,9 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             </div>
           )}
 
-          {/* If the client's own turn passed its scheduled time without arrival, show Pending Relocation card instead of SmartTimer */}
-          {myOverdueItem ? (
-            <div
-              className="card"
-              style={{
-                borderRadius: '20px',
-                padding: '1.4rem 1.25rem',
-                background: 'linear-gradient(180deg, rgba(245,158,11,0.12) 0%, rgba(24,24,27,0.98) 100%)',
-                border: '1px solid rgba(245,158,11,0.5)',
-                textAlign: 'center',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.75rem',
-                alignItems: 'center',
-              }}
-            >
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 900,
-                  letterSpacing: '0.06em',
-                  textTransform: 'uppercase',
-                  padding: '0.25rem 0.8rem',
-                  borderRadius: '999px',
-                  background: 'rgba(245,158,11,0.2)',
-                  color: '#fbbf24',
-                  border: '1px solid rgba(245,158,11,0.45)',
-                }}
-              >
-                ⏳ Pendiente por Reubicar
-              </span>
-              <h4 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 900, color: '#ffffff' }}>
-                Tu hora asignada ({formatTimeDisplay(myOverdueItem.time, business?.timeFormat || '12h')}) ya pasó
-              </h4>
-              <p style={{ margin: 0, fontSize: '0.82rem', color: 'rgba(255,255,255,0.72)', lineHeight: 1.45, maxWidth: '420px' }}>
-                No se registró tu llegada a tiempo. Tu turno pasó a estado <strong>pendiente</strong> para que el negocio pueda ubicarte en otro espacio disponible sin afectar el reloj del resto de la fila.
-              </p>
-              <div style={{ display: 'flex', gap: '0.55rem', width: '100%', flexWrap: 'wrap', marginTop: '0.2rem' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowChat(true);
-                    setUnreadCount(0);
-                    localStorage.setItem('myturn_chat_last_seen', new Date().toISOString());
-                  }}
-                  className="btn btn-primary"
-                  style={{ flex: 1, padding: '0.72rem 1rem', fontWeight: 800, fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
-                >
-                  <MessageSquare size={16} /> Avisar por Chat
-                </button>
-                {business.bookingMode !== 'manual' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowBooking(true)}
-                    className="btn btn-outline"
-                    style={{ flex: 1, padding: '0.72rem 1rem', fontWeight: 800, fontSize: '0.84rem', borderColor: 'rgba(245,158,11,0.45)', color: 'var(--primary)' }}
-                  >
-                    Reservar otro horario
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <>
           {/* Minimalist "TU PRÓXIMA CITA" Card */}
           {(() => {
-            const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-            const apt = queueItems.find(q => q.id === myId);
+            const apt = myActiveItem;
             const aptDate = apt?.date_time ? new Date(apt.date_time) : new Date();
             const isValidDate = !isNaN(aptDate.getTime());
             const dayNum = isValidDate ? aptDate.getDate() : '';
@@ -1815,8 +1908,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             clientName={linkData.name || undefined}
             clientPhone={linkData.contact || undefined}
             targetDateTime={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const apt = queueItems.find(q => q.id === myId);
+              const apt = myActiveItem;
               if (!apt) return null;
               if (apt.active) {
                 const startTime = apt.started_at ? new Date(apt.started_at).getTime() : Date.now();
@@ -1847,19 +1939,10 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
               return apt.date_time || null;
             })()}
-            startedAt={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const apt = queueItems.find(q => q.id === myId);
-              return apt?.started_at || null;
-            })()}
-            serviceDuration={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const apt = queueItems.find(q => q.id === myId);
-              return apt?.duration || 30;
-            })()}
+            startedAt={myActiveItem?.started_at || null}
+            serviceDuration={myActiveItem?.duration || 30}
             remainingMinutes={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const apt = queueItems.find(q => q.id === myId);
+              const apt = myActiveItem;
               if (apt) {
                 if (apt.active) {
                   const elapsedMinutes = apt.started_at 
@@ -1904,8 +1987,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               return queueInfo.wait;
             })()} 
             remainingClients={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const myApt = queueItems.find(q => q.id === myId);
+              const myApt = myActiveItem;
               if (!myApt) return queueInfo.clients;
               if (myApt.active) return 0;
               const scopedQueue = myApt.staff_id
@@ -1920,8 +2002,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               }).length;
             })()} 
             turnNumber={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const myApt = queueItems.find(q => q.id === myId);
+              const myApt = myActiveItem;
               if (!myApt) return queueInfo.nextTurn;
               const scopedQueue = myApt.staff_id
                 ? queueItems.filter(q => !q.staff_id || q.staff_id === myApt.staff_id)
@@ -1930,8 +2011,7 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
               return scopedIdx >= 0 ? scopedIdx + 1 : myApt.pos;
             })()} 
             status={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const item = queueItems.find(q => q.id === myId);
+              const item = myActiveItem;
               if (item?.active) return 'in_progress';
               const scopedQueue = item?.staff_id
                 ? queueItems.filter(q => !q.staff_id || q.staff_id === item.staff_id)
@@ -1944,14 +2024,11 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             isStalled={isQueueStalled}
             isOpen={dbBusiness.isOpen}
             isToday={(() => {
-              const myId = localStorage.getItem(`myturn_active_appointment_id_${dbBusiness.id}`);
-              const item = queueItems.find(q => q.id === myId);
+              const item = myActiveItem;
               if (!item?.date_time) return true; 
               return getLocalDateStr(new Date(item.date_time)) === getLocalDateStr();
             })()}
           />
-            </>
-          )}
 
           {/* Allow booking another appointment or replicating more days ONLY when enabled by business owner */}
           {business.bookingMode !== 'manual' && business.allowMultiBooking && (
@@ -2143,12 +2220,18 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
         </div>
       )}
 
-      {/* Live Queue Section */}
+      {/* Live Queue & Today Availability Section (STRICTLY TODAY ONLY — no future dates) */}
       <section className="card" style={{ padding: isSmallScreen ? '1rem' : '1.5rem', border: '1px solid var(--border)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-          <h3 style={{ fontSize: '1.125rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-            <LayoutGrid size={20} color="var(--primary)" /> En Vivo: La Cola
-          </h3>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.75rem', marginBottom: '0.9rem', flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ fontSize: '1.125rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+              <LayoutGrid size={20} color="var(--primary)" /> Disponibilidad y Fila de Hoy
+            </h3>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.32rem', fontSize: '0.76rem', fontWeight: 700, color: 'var(--primary)' }}>
+              <Calendar size={13} />
+              <span>Hoy · {todayAvailability.todayFormatted}</span>
+            </div>
+          </div>
           <span style={{ 
             fontSize: '0.75rem', 
             background: !dbBusiness?.isOpen ? 'rgba(239,68,68,0.1)' : (isGlobalPaused ? 'rgba(245,158,11,0.1)' : 'rgba(16,185,129,0.1)'), 
@@ -2160,6 +2243,157 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
             {!dbBusiness?.isOpen ? 'Cerrado' : (isGlobalPaused ? 'En Pausa' : 'Abierto')}
           </span>
         </div>
+
+        {/* Live Alert Banner when a spot just freed up today! */}
+        {spotFreedBanner && (
+          <div
+            className="animate-fade-in"
+            style={{
+              marginBottom: '0.9rem',
+              padding: '0.85rem 1rem',
+              borderRadius: '14px',
+              background: 'rgba(16,185,129,0.16)',
+              border: '1.5px solid #10b981',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#6ee7b7', lineHeight: 1.35 }}>
+              🎉 ¡Se liberó un espacio hoy! ({spotFreedBanner.count} disponible{spotFreedBanner.count > 1 ? 's' : ''}
+              {spotFreedBanner.nextTime ? ` desde las ${formatTimeDisplay(spotFreedBanner.nextTime, business?.timeFormat || '12h')}` : ''})
+            </div>
+            {business.bookingMode !== 'manual' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSpotFreedBanner(null);
+                  setShowBooking(true);
+                }}
+                className="btn btn-primary"
+                style={{ padding: '0.45rem 0.9rem', fontSize: '0.76rem', fontWeight: 900 }}
+              >
+                Agendar ahora →
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Today's Availability Summary Card (replaces fear of full queue with clear today openings + same-day waitlist) */}
+        {business.bookingMode !== 'manual' && (
+          <div
+            style={{
+              marginBottom: '1rem',
+              padding: '0.9rem 1rem',
+              borderRadius: '14px',
+              background:
+                todayAvailability.availableCount > 0
+                  ? 'linear-gradient(135deg, rgba(16,185,129,0.12) 0%, rgba(16,185,129,0.04) 100%)'
+                  : 'linear-gradient(135deg, rgba(245,158,11,0.1) 0%, rgba(239,68,68,0.05) 100%)',
+              border:
+                todayAvailability.availableCount > 0
+                  ? '1px solid rgba(16,185,129,0.42)'
+                  : '1px solid rgba(245,158,11,0.42)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.65rem',
+            }}
+          >
+            {todayAvailability.availableCount > 0 ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: '0.95rem', fontWeight: 900, color: '#34d399', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <span>●</span>
+                    <span>
+                      {todayAvailability.availableCount}{' '}
+                      {todayAvailability.availableCount === 1 ? 'turno disponible hoy' : 'turnos disponibles hoy'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                    {todayAvailability.nextAvailableTime
+                      ? `Próximo espacio libre hoy: ${formatTimeDisplay(todayAvailability.nextAvailableTime, business?.timeFormat || '12h')}`
+                      : 'Espacios disponibles para agendar hoy mismo.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBooking(true)}
+                  className="btn btn-primary"
+                  style={{ padding: '0.52rem 0.95rem', fontSize: '0.78rem', fontWeight: 900, whiteSpace: 'nowrap' }}
+                >
+                  Agendar hoy →
+                </button>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <div style={{ fontSize: '0.9rem', fontWeight: 900, color: '#fbbf24' }}>
+                    {todayAvailability.isFullyBlockedToday
+                      ? '⛔ Hoy no hay citas disponibles'
+                      : todayAvailability.isClosedToday
+                      ? 'Cerrado hoy'
+                      : 'Sin turnos disponibles para hoy'}
+                  </div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.18rem', lineHeight: 1.4 }}>
+                    {todayAvailability.blockedReason
+                      ? `${todayAvailability.blockedReason}. Puedes agendar para mañana o activar un aviso si se libera un espacio hoy.`
+                      : 'Todos los espacios de hoy están cubiertos o el horario finalizó. Puedes activar un aviso para hoy (se borra automáticamente al terminar el día).'}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={isActivatingWaitlist}
+                    onClick={handleToggleTodayWaitlist}
+                    style={{
+                      flex: '1 1 210px',
+                      padding: '0.62rem 0.85rem',
+                      borderRadius: '10px',
+                      border: waitlistAlert ? '1.5px solid #10b981' : '1.5px solid var(--primary)',
+                      background: waitlistAlert ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)',
+                      color: waitlistAlert ? '#34d399' : '#fbbf24',
+                      fontSize: '0.78rem',
+                      fontWeight: 900,
+                      cursor: isActivatingWaitlist ? 'wait' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.4rem',
+                    }}
+                  >
+                    <Bell size={15} />
+                    {isActivatingWaitlist
+                      ? 'Activando aviso...'
+                      : waitlistAlert
+                      ? '✓ Alerta activa solo por hoy (toca para quitar)'
+                      : 'Notificarme si se libera espacio hoy'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBooking(true)}
+                    className="btn btn-outline"
+                    style={{
+                      padding: '0.62rem 0.85rem',
+                      borderRadius: '10px',
+                      fontSize: '0.76rem',
+                      fontWeight: 800,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Ver otros días →
+                  </button>
+                </div>
+                {waitlistAlert && (
+                  <div style={{ fontSize: '0.68rem', color: '#6ee7b7', fontWeight: 600 }}>
+                    ⏰ Aviso activo para hoy ({todayAvailability.todayFormatted}). Se desactiva automáticamente al finalizar el día (11:59 PM).
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {/* Multi-Professional Queue Selector Tabs */}
         {businessStaff.length > 1 && (
@@ -2255,6 +2489,15 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                     const proItems = queueItems.filter((q) => q.staff_id === pro.id);
                     const isAttendingNow = proItems.some((q) => q.active);
                     const isProActive = pro.isActive !== false;
+                    const proAvail = computeTodayAvailability({
+                      schedule: dbBusiness?.schedule,
+                      lunchBreak: dbBusiness?.lunchBreak,
+                      services: dbBusiness?.services,
+                      staff: businessStaff,
+                      todayAppointments: rawQueueItems,
+                      nowDate: new Date(nowTick),
+                      staffId: pro.id,
+                    });
                     return (
                       <div
                         key={pro.id}
@@ -2328,27 +2571,23 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                               whiteSpace: 'nowrap',
                               background: !isProActive
                                 ? 'rgba(239,68,68,0.14)'
-                                : isAttendingNow
-                                ? 'rgba(245,158,11,0.16)'
-                                : proItems.length === 0
+                                : proAvail.availableCount > 0
                                 ? 'rgba(16,185,129,0.18)'
-                                : 'rgba(245,158,11,0.14)',
+                                : 'rgba(245,158,11,0.16)',
                               color: !isProActive
                                 ? '#f87171'
-                                : isAttendingNow
-                                ? 'var(--primary)'
-                                : proItems.length === 0
+                                : proAvail.availableCount > 0
                                 ? '#34d399'
                                 : 'var(--primary)'
                             }}
                           >
                             {!isProActive
                               ? '⛔ No disponible'
+                              : proAvail.availableCount > 0
+                              ? `● ${proAvail.availableCount} disp. hoy`
                               : isAttendingNow
-                              ? `● Atendiendo (${proItems.length})`
-                              : proItems.length === 0
-                              ? '● Libre ahora'
-                              : `${proItems.length} en fila`}
+                              ? 'Sin cupos hoy'
+                              : 'Lleno hoy'}
                           </span>
                         </div>
 

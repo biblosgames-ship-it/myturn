@@ -7,7 +7,14 @@ function getEnv(name: string): string {
   return (process.env[name] || '').trim().replace(/^["']|["']$/g, '');
 }
 
-const GLOBAL_ADMIN_EMAILS = ['jcpr211085@gmail.com', 'admin@miturno.me', 'biblosgames@gmail.com'];
+const GLOBAL_ADMIN_EMAILS = [
+  'admin@myturn.app',
+  'miturno.me@gmail.com',
+  'carlossbl017@gmail.com',
+  'jcpr211085@gmail.com',
+  'admin@miturno.me',
+  'biblosgames@gmail.com',
+];
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
@@ -42,7 +49,7 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const { tenantId, title, body, url, targetClientName, targetClientPhone, broadcastAll } = req.body || {};
+  const { tenantId, title, body, url, targetClientName, targetClientPhone, targetSessionIds, broadcastAll } = req.body || {};
   if (!tenantId || !title || !body) {
     res.status(400).json({ error: 'Faltan datos obligatorios (tenantId, title, body).' });
     return;
@@ -105,7 +112,10 @@ export default async function handler(req: any, res: any) {
     const allSubs: any[] = (await subsRes.json()) || [];
     let targets = allSubs;
 
-    if (!broadcastAll && (targetClientName || targetClientPhone)) {
+    if (!broadcastAll && Array.isArray(targetSessionIds) && targetSessionIds.length > 0) {
+      const sessionSet = new Set(targetSessionIds.map((s: any) => String(s || '').trim()).filter(Boolean));
+      targets = allSubs.filter((s) => s.session_id && sessionSet.has(String(s.session_id).trim()));
+    } else if (!broadcastAll && (targetClientName || targetClientPhone)) {
       const normPhone = String(targetClientPhone || '').replace(/\D/g, '');
       const normName = String(targetClientName || '').trim().toLowerCase();
       targets = allSubs.filter((s) => {

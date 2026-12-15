@@ -17,7 +17,7 @@ import { PricingPlans } from './PricingPlans';
 import { BankAccountsSharePanel } from './BankAccountsSharePanel';
 import { ChatMessageContent } from './ChatMessageContent';
 import { TimeInputPicker } from './TimeInputPicker';
-import { TimeFormat, formatTimeDisplay, isAppointmentOverdueNoShow, isDateFullyBlocked, isTimeSlotBlocked, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
+import { TimeFormat, formatTimeDisplay, isDateFullyBlocked, isTimeSlotBlocked, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import {
@@ -41,7 +41,7 @@ interface Appointment {
   service: string;
   time: string;
   date: string; // YYYY-MM-DD
-  status: 'pending' | 'waiting' | 'attending' | 'finished' | 'cancelled' | 'reschedule_pending';
+  status: 'pending' | 'waiting' | 'attending' | 'finished' | 'cancelled';
   arrived?: boolean;
   staffId?: string;
   sessionId?: string;
@@ -448,8 +448,6 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   const [closingTime, setClosingTime] = useState('20:00');
   const [weeksSchedule, setWeeksSchedule] = useState<{day: string, isOpen: boolean, hours: string}[]>([]);
   const [tenantLunchBreak, setTenantLunchBreak] = useState<any>(null);
-  const [nowTick, setNowTick] = useState<number>(() => Date.now());
-  const overdueSyncedIdsRef = React.useRef<Set<string>>(new Set());
   const [timeFormat, setTimeFormat] = useState<TimeFormat>('12h');
   const [showPricingModal, setShowPricingModal] = useState(false);
   const [lastAutoCloseDate, setLastAutoCloseDate] = useState<string | null>(null);
@@ -612,7 +610,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
             service: d.services?.name || 'Servicio',
             time: dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
             date: localDateStr,
-            status: d.status === 'arrived' ? 'waiting' : d.status as any,
+            status: (d.status === 'arrived' || d.status === 'reschedule_pending') ? 'waiting' : d.status as any,
             arrived: d.status === 'attending' || d.status === 'arrived',
             staffId: d.staff_id || undefined,
             sessionId: d.session_id || undefined,
@@ -657,46 +655,6 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
 
     return () => { supabase.removeChannel(channel); };
   }, [tenantId, alarmEnabled, alarmAudio]);
-
-  // Tick every 15 seconds so overdue no-show turns automatically move out of active queue
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 15000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  // Automatically persist today's overdue unarrived 'waiting' turns as 'reschedule_pending'
-  useEffect(() => {
-    if (!tenantId || appointments.length === 0) return;
-    const todayStr = getTodayStr();
-    const newlyOverdue = appointments.filter(
-      (a) =>
-        a.date === todayStr &&
-        a.status === 'waiting' &&
-        !a.arrived &&
-        !overdueSyncedIdsRef.current.has(a.id) &&
-        isAppointmentOverdueNoShow(a, nowTick)
-    );
-    if (newlyOverdue.length === 0) return;
-
-    const ids = newlyOverdue.map((a) => a.id);
-    ids.forEach((id) => overdueSyncedIdsRef.current.add(id));
-
-    setAppointments((prev) =>
-      prev.map((a) => (ids.includes(a.id) ? { ...a, status: 'reschedule_pending' } : a))
-    );
-
-    supabase
-      .from('appointments')
-      .update({ status: 'reschedule_pending' })
-      .in('id', ids)
-      .eq('status', 'waiting')
-      .then(({ error }) => {
-        if (error) {
-          ids.forEach((id) => overdueSyncedIdsRef.current.delete(id));
-          console.warn('No se pudo mover turnos vencidos a pendiente:', error.message);
-        }
-      });
-  }, [appointments, nowTick, tenantId]);
 
   // 1. Resolve Tenant Identity (Only once on mount — server-verified, never trusts localStorage for non-admins)
   useEffect(() => {
@@ -1772,10 +1730,66 @@ const getPlanCapabilities = (planName: string) => {
     await Promise.all(updates);
   };
 
+  // Notify same-day waitlist subscribers via Web Push when a slot for TODAY frees up (auto-expires end of day)
+  const notifyTodayWaitlistIfFreed = async (aptDate: string, freedStaffId?: string | null) => {
+    const todayStr = getTodayStr();
+    if (!tenantId || aptDate !== todayStr) return;
+    try {
+      const nowIso = new Date().toISOString();
+      // Purge any expired alerts from prior days cleanly
+      await supabase
+        .from('waitlist_alerts')
+        .delete()
+        .eq('tenant_id', tenantId)
+        .lt('alert_date', todayStr);
+
+      const { data: waitingRows } = await supabase
+        .from('waitlist_alerts')
+        .select('id, session_id, staff_id')
+        .eq('tenant_id', tenantId)
+        .eq('alert_date', todayStr)
+        .eq('notified', false)
+        .gt('expires_at', nowIso);
+
+      const matched = (waitingRows || []).filter(
+        (w: any) => !w.staff_id || !freedStaffId || w.staff_id === freedStaffId
+      );
+      if (matched.length === 0) return;
+
+      const sessionIds = Array.from(new Set(matched.map((w: any) => w.session_id).filter(Boolean)));
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.access_token && sessionIds.length > 0) {
+        await fetch('/api/send-push', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            tenantId,
+            targetSessionIds: sessionIds,
+            title: `🎉 ¡Se liberó un espacio hoy en ${businessName}!`,
+            body: 'Hay un turno disponible para hoy. Toca para reservar antes de que se ocupe.',
+            url: shareUrl ? new URL(shareUrl).pathname : '/',
+          }),
+        }).catch(() => {});
+      }
+
+      const ids = matched.map((w: any) => w.id);
+      await supabase.from('waitlist_alerts').update({ notified: true }).in('id', ids);
+    } catch {
+      // graceful fallback if waitlist_alerts migration v73 has not been applied yet
+    }
+  };
+
   const removeApt = async (id: string) => {
+    const targetApt = appointments.find((a: Appointment) => a.id === id);
     const { error } = await supabase.from('appointments').delete().eq('id', id);
     if (!error) {
       setAppointments(appointments.filter((a: Appointment) => a.id !== id));
+      if (targetApt && targetApt.date === getTodayStr() && targetApt.status !== 'finished' && targetApt.status !== 'cancelled') {
+        notifyTodayWaitlistIfFreed(targetApt.date, targetApt.staffId);
+      }
     } else {
       console.error("Error removing:", error);
     }
@@ -2143,7 +2157,7 @@ const getPlanCapabilities = (planName: string) => {
       `"${a.clientName}"`,
       `"${a.service}"`,
       staff.find(s => s.id === a.staffId)?.name || 'Cualquiera',
-      a.status === 'waiting' ? (a.arrived ? 'En Local' : 'Pendiente') : a.status === 'reschedule_pending' ? 'Pendiente Reubicar' : a.status === 'attending' ? 'Atendiendo' : a.status === 'finished' ? 'Finalizado' : 'Cancelado'
+      a.status === 'waiting' ? (a.arrived ? 'En Local' : 'Pendiente') : a.status === 'attending' ? 'Atendiendo' : a.status === 'finished' ? 'Finalizado' : 'Cancelado'
     ]);
 
     const csvContent = [headers, ...rows].map(e => e.join(",")).join("\n");
@@ -3395,8 +3409,6 @@ const getPlanCapabilities = (planName: string) => {
                     (a: Appointment) =>
                       a.date === selectedDate &&
                       a.status !== 'finished' &&
-                      a.status !== 'reschedule_pending' &&
-                      !(a.date === getTodayStr() && isAppointmentOverdueNoShow(a, nowTick)) &&
                       matchesActiveStaffFilter(a.staffId, pro.id)
                   ).length;
                   const isActivePro = selectedStaffFilter === pro.id;
@@ -3562,10 +3574,9 @@ const getPlanCapabilities = (planName: string) => {
 
             {(() => {
               const filteredApts = appointments.filter((a: Appointment) => {
-                const matchesDate = a.date === selectedDate && a.status !== 'finished' && a.status !== 'reschedule_pending';
+                const matchesDate = a.date === selectedDate && a.status !== 'finished';
                 const matchesStaff = matchesActiveStaffFilter(a.staffId);
-                const isOverdueToday = a.date === getTodayStr() && isAppointmentOverdueNoShow(a, nowTick);
-                return matchesDate && matchesStaff && !isOverdueToday;
+                return matchesDate && matchesStaff;
               });
 
               if (filteredApts.length === 0) {
@@ -4060,126 +4071,13 @@ const getPlanCapabilities = (planName: string) => {
 
             {(() => {
               const todayStr = getTodayStr();
-              const overdueToRelocate = appointments.filter((a) => {
-                if (!matchesActiveStaffFilter(a.staffId)) return false;
-                if (a.status === 'reschedule_pending') return a.date >= todayStr;
-                return a.date === todayStr && isAppointmentOverdueNoShow(a, nowTick);
-              });
               const pendingAppointments = appointments.filter(a => a.status === 'pending' && matchesActiveStaffFilter(a.staffId));
-              const missedAppointments = appointments.filter(a => a.date < todayStr && (a.status === 'waiting' || a.status === 'reschedule_pending') && matchesActiveStaffFilter(a.staffId));
+              const missedAppointments = appointments.filter(a => a.date < todayStr && a.status === 'waiting' && matchesActiveStaffFilter(a.staffId));
               const futureAppointments = appointments.filter(a => a.date > todayStr && a.status === 'waiting' && matchesActiveStaffFilter(a.staffId));
               
               return (
                 <div style={{ marginTop: '3rem', padding: '1rem', borderTop: '2px dashed var(--border)' }}>
                   <h3 style={{ fontSize: '1rem', fontWeight: 900, marginBottom: '1.5rem', opacity: 0.7, textTransform: 'uppercase' }}>Citas Programadas y Pendientes</h3>
-
-                  {overdueToRelocate.length > 0 && (
-                    <div className="card animate-fade-in" style={{ background: 'rgba(245,158,11,0.09)', border: '1.5px solid rgba(245,158,11,0.55)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', color: '#fbbf24', fontWeight: 900, fontSize: '0.92rem' }}>
-                          <Clock size={19} />
-                          <span>⏳ {overdueToRelocate.length} turno(s) pendiente(s) por reubicar (no llegaron a su hora)</span>
-                        </div>
-                        <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-                          No afectan el cronómetro de la cola activa
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '0.25rem' }}>
-                        {overdueToRelocate.map((ov) => {
-                          const origMs = new Date(`${ov.date}T${ov.time}:00`).getTime();
-                          const minsLate = !Number.isNaN(origMs) ? Math.max(1, Math.floor((nowTick - origMs) / 60000)) : 0;
-                          const staffName = ov.staffId ? staff.find((s) => s.id === ov.staffId)?.name : null;
-                          return (
-                            <div
-                              key={ov.id}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                padding: '0.7rem 0.8rem',
-                                background: 'var(--surface)',
-                                borderRadius: 'var(--radius-md)',
-                                border: '1px solid rgba(245,158,11,0.3)',
-                                flexWrap: 'wrap',
-                                gap: '0.6rem',
-                              }}
-                            >
-                              <div style={{ minWidth: 0 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                                  <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>{ov.clientName}</span>
-                                  <span style={{ fontSize: '0.62rem', fontWeight: 900, padding: '0.1rem 0.42rem', borderRadius: '999px', background: 'rgba(245,158,11,0.18)', color: '#fbbf24' }}>
-                                    Pasó hace {minsLate} min
-                                  </span>
-                                </div>
-                                <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.15rem' }}>
-                                  Hora original: <strong style={{ color: 'var(--text)' }}>{formatTimeDisplay(ov.time, timeFormat)}</strong> · {ov.service}{staffName ? ` · ${staffName}` : ''}
-                                </span>
-                              </div>
-                              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                                <button
-                                  type="button"
-                                  className="btn btn-primary"
-                                  style={{ padding: '0.42rem 0.72rem', fontSize: '0.72rem', color: '#000', fontWeight: 900, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                                  onClick={() => {
-                                    setEditingApt({ ...ov, status: 'reschedule_pending' });
-                                    setShowEditModal(true);
-                                  }}
-                                >
-                                  <Calendar size={13} /> Reubicar
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-success"
-                                  style={{ padding: '0.42rem 0.7rem', fontSize: '0.72rem', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}
-                                  onClick={async () => {
-                                    const nowIso = new Date().toISOString();
-                                    const targetStaffId = ov.staffId || null;
-                                    overdueSyncedIdsRef.current.delete(ov.id);
-                                    setAppointments((prev) =>
-                                      prev.map((a) => {
-                                        if (a.id === ov.id) return { ...a, status: 'attending', arrived: true, startedAt: nowIso };
-                                        if (a.status === 'attending' && (a.staffId || null) === targetStaffId) return { ...a, status: 'waiting' };
-                                        return a;
-                                      })
-                                    );
-                                    if (targetStaffId) {
-                                      await supabase.from('appointments').update({ status: 'waiting' }).eq('status', 'attending').eq('tenant_id', tenantId).eq('staff_id', targetStaffId);
-                                    } else {
-                                      await supabase.from('appointments').update({ status: 'waiting' }).eq('status', 'attending').eq('tenant_id', tenantId).is('staff_id', null);
-                                    }
-                                    await supabase.from('appointments').update({ status: 'attending', started_at: nowIso }).eq('id', ov.id);
-                                  }}
-                                >
-                                  <Play size={12} fill="currentColor" /> Atender ahora
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-outline"
-                                  style={{ padding: '0.42rem 0.6rem', fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}
-                                  onClick={() => setActiveTab('messages')}
-                                >
-                                  <MessageCircle size={13} /> Chat
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-outline"
-                                  style={{ padding: '0.42rem 0.6rem', fontSize: '0.72rem', color: '#ef4444', borderColor: 'rgba(239,68,68,0.45)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-                                  onClick={async () => {
-                                    if (!confirm(`¿Cancelar la cita de ${ov.clientName}?`)) return;
-                                    await supabase.from('appointments').update({ status: 'cancelled' }).eq('id', ov.id);
-                                    setAppointments((prev) => prev.map((a) => (a.id === ov.id ? { ...a, status: 'cancelled' } : a)));
-                                  }}
-                                >
-                                  <X size={13} /> Cancelar
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                   
                   {pendingAppointments.length > 0 && (
                     <div className="card animate-fade-in" style={{ background: 'rgba(16,185,129,0.05)', border: '1px solid var(--success)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1rem', marginTop: '2rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -6153,9 +6051,7 @@ const getPlanCapabilities = (planName: string) => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 900, margin: 0 }}>
-                {editingApt.status === 'reschedule_pending' ? '📅 Reubicar Turno Pendiente' : 'Editar Cita / Hora'}
-              </h3>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 900, margin: 0 }}>Editar Cita / Hora</h3>
               <button
                 type="button"
                 onClick={() => setShowEditModal(false)}
@@ -6230,8 +6126,6 @@ const getPlanCapabilities = (planName: string) => {
                     a.date === editingApt.date &&
                     a.status !== 'cancelled' &&
                     a.status !== 'finished' &&
-                    a.status !== 'reschedule_pending' &&
-                    !isAppointmentOverdueNoShow(a, nowTick) &&
                     (!editingApt.staffId || !a.staffId || a.staffId === editingApt.staffId)
                 );
 
@@ -6336,13 +6230,11 @@ const getPlanCapabilities = (planName: string) => {
                     const aptDate = new Date(`${editingApt.date}T${editingApt.time}:00`);
                     const selectedServiceObj = dbServices.find(s => s.name === editingApt.service);
                     
-                    const isRelocating = editingApt.status === 'reschedule_pending';
                     const updatePayload: any = {
                       client_name: editingApt.clientName,
                       date_time: aptDate.toISOString(),
                       admin_notes: editingApt.adminNotes || null,
                       staff_id: editingApt.staffId || null,
-                      ...(isRelocating ? { status: 'waiting' } : {}),
                     };
                     if (selectedServiceObj?.id) {
                       updatePayload.service_id = selectedServiceObj.id;
@@ -6351,9 +6243,6 @@ const getPlanCapabilities = (planName: string) => {
                     const { error } = await supabase.from('appointments').update(updatePayload).eq('id', editingApt.id);
 
                     if (!error) {
-                      if (isRelocating) {
-                        overdueSyncedIdsRef.current.delete(editingApt.id);
-                      }
                       setAppointments((prev) =>
                         prev
                           .map((a) =>
@@ -6366,7 +6255,6 @@ const getPlanCapabilities = (planName: string) => {
                                   time: editingApt.time,
                                   staffId: editingApt.staffId || undefined,
                                   adminNotes: editingApt.adminNotes,
-                                  status: isRelocating ? 'waiting' : a.status,
                                 }
                               : a
                           )

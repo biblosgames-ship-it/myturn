@@ -9,7 +9,6 @@ import {
   TimeFormat,
   formatTimeDisplay,
   getBlockedSlotsForDate,
-  isAppointmentOverdueNoShow,
   isDateFullyBlocked,
   isTimeSlotBlocked,
   resolveAllowMultiBooking,
@@ -315,7 +314,10 @@ export const BookingFlow: React.FC<{
 
       // 2. Fetch Staff (exclude receptionists/secretaries who only manage front desk)
       // Also fetch today's active queue to show real-time "Libre ahora" vs "Atendiendo" badges in Step 2
-      const todayStr = getTodayStr();
+      const startOfTodayLocal = new Date();
+      startOfTodayLocal.setHours(0, 0, 0, 0);
+      const endOfTodayLocal = new Date();
+      endOfTodayLocal.setHours(23, 59, 59, 999);
       const [{ data: stData }, { data: todayActiveApts }] = await Promise.all([
         supabase.from('staff_members').select('*').eq('tenant_id', tenantId).order('created_at', { ascending: true }),
         supabase
@@ -323,16 +325,14 @@ export const BookingFlow: React.FC<{
           .select('staff_id, status, date_time')
           .eq('tenant_id', tenantId)
           .in('status', ['waiting', 'arrived', 'attending'])
-          .gte('date_time', `${todayStr}T00:00:00`)
-          .lte('date_time', `${todayStr}T23:59:59`)
+          .gte('date_time', startOfTodayLocal.toISOString())
+          .lte('date_time', endOfTodayLocal.toISOString())
       ]);
 
       if (stData) {
         const liveQueueByPro: Record<string, { attending: boolean; count: number }> = {};
-        const nowMs = Date.now();
         (todayActiveApts || []).forEach((a: any) => {
           if (!a.staff_id) return;
-          if (isAppointmentOverdueNoShow({ status: a.status, date_time: a.date_time }, nowMs)) return;
           if (!liveQueueByPro[a.staff_id]) {
             liveQueueByPro[a.staff_id] = { attending: false, count: 0 };
           }
@@ -388,10 +388,7 @@ export const BookingFlow: React.FC<{
         .lte('date_time', endOfDay.toISOString());
       
       if (data) {
-        const nowMs = Date.now();
-        setDayAppointments(
-          data.filter((a: any) => !isAppointmentOverdueNoShow({ status: a.status, date_time: a.date_time }, nowMs))
-        );
+        setDayAppointments(data);
       }
     };
     fetchExisting();
@@ -634,11 +631,9 @@ export const BookingFlow: React.FC<{
           .eq('client_user_id', session.user.id)
           .in('status', ['pending', 'waiting', 'attending', 'arrived']);
 
-        const activeNonOverdueApps = (existingApps || []).filter(
-          (a) => !isAppointmentOverdueNoShow({ status: a.status, date_time: a.date_time })
-        );
+        const activeApps = existingApps || [];
 
-        if (activeNonOverdueApps.length > 0) {
+        if (activeApps.length > 0) {
           if (!allowMultiBooking) {
             const aptDateObj = new Date(`${selectedDate}T${selectedTime}:00`);
             const now = new Date();
@@ -646,7 +641,7 @@ export const BookingFlow: React.FC<{
             const isAttemptingShortTerm = (aptDateObj.getTime() - now.getTime()) <= msIn7Days;
             let hasShortTerm = false;
             let hasLongTerm = false;
-            for (const a of activeNonOverdueApps) {
+            for (const a of activeApps) {
               const exDate = new Date(a.date_time);
               if ((exDate.getTime() - now.getTime()) <= msIn7Days) hasShortTerm = true;
               else hasLongTerm = true;
@@ -663,7 +658,7 @@ export const BookingFlow: React.FC<{
             }
           } else {
             const existingKeys = new Set(
-              activeNonOverdueApps.map((a) => {
+              activeApps.map((a) => {
                 const d = new Date(a.date_time);
                 return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
               })
