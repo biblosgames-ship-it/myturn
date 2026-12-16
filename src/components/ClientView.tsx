@@ -5,7 +5,7 @@ import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
 import { ChatMessageContent } from './ChatMessageContent';
-import { TimeFormat, computeTodayAvailability, formatTimeDisplay, getBusinessHoursInfo, resolveAllowMultiBooking, resolveTimeFormat } from '../lib/scheduleUtils';
+import { TimeFormat, computeTodayAvailability, formatTimeDisplay, getBusinessHoursInfo, isDateFullyBlocked, resolveAllowMultiBooking, resolveTimeFormat } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
 import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, encodeChatLocationToken, uploadOrderFile } from '../lib/orderFilesUtils';
@@ -2501,28 +2501,33 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                     </span>
                   )}
                   <span>{pro.name}</span>
-                  <span
-                    style={{
-                      fontSize: '0.65rem',
-                      fontWeight: 900,
-                      padding: '0.08rem 0.4rem',
-                      borderRadius: '999px',
-                      background: !isProActive
-                        ? 'rgba(239,68,68,0.16)'
-                        : proCount === 0
-                        ? 'rgba(16,185,129,0.18)'
-                        : 'rgba(255,255,255,0.08)',
-                      color: !isProActive
-                        ? '#f87171'
-                        : proCount === 0
-                        ? '#34d399'
-                        : isSelected
-                        ? 'var(--primary)'
-                        : 'var(--text-muted)'
-                    }}
-                  >
-                    {!isProActive ? 'No disp.' : proCount === 0 ? '● Libre' : proCount}
-                  </span>
+                  {(() => {
+                    const isProBlockedToday = Boolean(isDateFullyBlocked(dbBusiness?.lunchBreak, getLocalDateStr(), pro.id));
+                    return (
+                      <span
+                        style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 900,
+                          padding: '0.08rem 0.4rem',
+                          borderRadius: '999px',
+                          background: !isProActive || isProBlockedToday
+                            ? 'rgba(239,68,68,0.16)'
+                            : proCount === 0
+                            ? 'rgba(16,185,129,0.18)'
+                            : 'rgba(255,255,255,0.08)',
+                          color: !isProActive || isProBlockedToday
+                            ? '#f87171'
+                            : proCount === 0
+                            ? '#34d399'
+                            : isSelected
+                            ? 'var(--primary)'
+                            : 'var(--text-muted)'
+                        }}
+                      >
+                        {!isProActive ? 'No disp.' : isProBlockedToday ? 'Día libre' : proCount === 0 ? '● Libre' : proCount}
+                      </span>
+                    );
+                  })()}
                 </button>
               );
             })}
@@ -2620,12 +2625,12 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                               padding: '0.18rem 0.55rem',
                               borderRadius: '999px',
                               whiteSpace: 'nowrap',
-                              background: !isProActive
+                              background: !isProActive || proAvail.isFullyBlockedToday
                                 ? 'rgba(239,68,68,0.14)'
                                 : proAvail.availableCount > 0
                                 ? 'rgba(16,185,129,0.18)'
                                 : 'rgba(245,158,11,0.16)',
-                              color: !isProActive
+                              color: !isProActive || proAvail.isFullyBlockedToday
                                 ? '#f87171'
                                 : proAvail.availableCount > 0
                                 ? '#34d399'
@@ -2634,6 +2639,8 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                           >
                             {!isProActive
                               ? '⛔ No disponible'
+                              : proAvail.isFullyBlockedToday
+                              ? '📅 Día libre hoy'
                               : proAvail.availableCount > 0
                               ? `● ${proAvail.availableCount} disp. hoy`
                               : isAttendingNow
@@ -2644,9 +2651,11 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
                         {proItems.length === 0 ? (
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', padding: '0.25rem 0.2rem' }}>
-                            <span style={{ fontSize: '0.75rem', color: !isProActive ? '#f87171' : '#34d399', fontWeight: 700 }}>
+                            <span style={{ fontSize: '0.75rem', color: !isProActive || proAvail.isFullyBlockedToday ? '#f87171' : '#34d399', fontWeight: 700 }}>
                               {!isProActive
                                 ? 'No disponible en este momento.'
+                                : proAvail.isFullyBlockedToday
+                                ? `Hoy tiene el día libre${proAvail.blockedReason ? ` (${proAvail.blockedReason})` : ''}. Puedes agendar para otro día.`
                                 : 'Disponible y libre ahora — sin clientes en espera.'}
                             </span>
                             {isProActive && business.bookingMode !== 'manual' && (

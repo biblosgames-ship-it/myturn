@@ -157,9 +157,9 @@ export const BookingFlow: React.FC<{
   // We compute the slot interval dynamically in Step 3 based on selected service or average.
 
 
-  const generateTimeSlots = (intervalMinutes: number, dateStr: string, schedule: any[], lunch: any) => {
+  const generateTimeSlots = (intervalMinutes: number, dateStr: string, schedule: any[], lunch: any, staffId?: string | null) => {
     if (!schedule || schedule.length === 0) return [];
-    if (isDateFullyBlocked(lunch, dateStr)) return [];
+    if (isDateFullyBlocked(lunch, dateStr, staffId)) return [];
     const stepMinutes = Math.max(5, intervalMinutes || 30);
     const normalizeDay = (s: string) =>
       (s || '').toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -222,8 +222,8 @@ export const BookingFlow: React.FC<{
         continue;
       }
 
-      // Check owner-defined blocked ranges for this specific date
-      const manualBlock = isTimeSlotBlocked(lunch, dateStr, currentTotalMinutes, slotEndMinutes);
+      // Check owner-defined blocked ranges for this specific date / professional
+      const manualBlock = isTimeSlotBlocked(lunch, dateStr, currentTotalMinutes, slotEndMinutes, staffId);
       if (manualBlock) {
         if (manualBlock.end) {
           const [beH, beM] = manualBlock.end.split(':').map(Number);
@@ -253,8 +253,8 @@ export const BookingFlow: React.FC<{
   }, [selectedService, dbServices]);
 
   const timeSlots = React.useMemo(() => 
-    generateTimeSlots(effectiveIntervalMinutes, selectedDate, businessSchedule, lunchBreak),
-  [effectiveIntervalMinutes, selectedDate, businessSchedule, lunchBreak]);
+    generateTimeSlots(effectiveIntervalMinutes, selectedDate, businessSchedule, lunchBreak, selectedPro?.id),
+  [effectiveIntervalMinutes, selectedDate, businessSchedule, lunchBreak, selectedPro?.id]);
 
   const currentDayCutoff = React.useMemo(() => {
     if (!businessSchedule || !selectedDate) return null;
@@ -420,7 +420,7 @@ export const BookingFlow: React.FC<{
 
   const isDateOpenInSchedule = (dateStr: string) => {
     if (!dateStr) return false;
-    if (isDateFullyBlocked(lunchBreak, dateStr)) return false;
+    if (isDateFullyBlocked(lunchBreak, dateStr, selectedPro?.id)) return false;
     if (!businessSchedule || businessSchedule.length === 0) return true;
     const d = new Date(`${dateStr}T00:00:00`);
     const dayNameRaw = d.toLocaleDateString('es-ES', { weekday: 'long' });
@@ -472,11 +472,14 @@ export const BookingFlow: React.FC<{
       const nextStatus: Record<string, 'checking' | 'available' | 'busy' | 'closed' | 'blocked'> = {};
 
       for (const dStr of sorted) {
-        if (isDateFullyBlocked(lunchBreak, dStr) || isTimeSlotBlocked(lunchBreak, dStr, slotStartMin, slotEndMin)) {
+        if (
+          isDateFullyBlocked(lunchBreak, dStr, selectedPro?.id) ||
+          isTimeSlotBlocked(lunchBreak, dStr, slotStartMin, slotEndMin, selectedPro?.id)
+        ) {
           nextStatus[dStr] = 'blocked';
           continue;
         }
-        const slotsForDay = generateTimeSlots(effectiveIntervalMinutes, dStr, businessSchedule, lunchBreak);
+        const slotsForDay = generateTimeSlots(effectiveIntervalMinutes, dStr, businessSchedule, lunchBreak, selectedPro?.id);
         if (!slotsForDay.includes(selectedTime)) {
           nextStatus[dStr] = 'closed';
           continue;
@@ -611,6 +614,19 @@ export const BookingFlow: React.FC<{
 
     if (!selectedTime) {
       alert("Por favor, selecciona un horario válido.");
+      setStep(3);
+      return;
+    }
+
+    const [selH, selM] = selectedTime.split(':').map(Number);
+    const selStartMin = selH * 60 + selM;
+    const selEndMin = selStartMin + (selectedService?.duration || 30);
+    if (
+      isDateFullyBlocked(lunchBreak, selectedDate, selectedPro?.id) ||
+      isTimeSlotBlocked(lunchBreak, selectedDate, selStartMin, selEndMin, selectedPro?.id)
+    ) {
+      alert(`El horario seleccionado no está disponible para ${selectedPro?.name || 'este profesional'}. Por favor elige otra fecha u hora.`);
+      setSelectedTime(null);
       setStep(3);
       return;
     }
@@ -985,7 +1001,13 @@ export const BookingFlow: React.FC<{
              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {dbStaff.map((p: any) => {
                 const isInactive = p.isActive === false;
-                const isFreeNow = !isInactive && Boolean(p.isFreeNow);
+                const todayKey = getTodayStr();
+                const nowObj = new Date();
+                const nowMin = nowObj.getHours() * 60 + nowObj.getMinutes();
+                const isFullyBlockedToday = !isInactive && Boolean(isDateFullyBlocked(lunchBreak, todayKey, p.id));
+                const isCurrentlyBlocked =
+                  !isInactive && !isFullyBlockedToday && Boolean(isTimeSlotBlocked(lunchBreak, todayKey, nowMin, nowMin + 15, p.id));
+                const isFreeNow = !isInactive && !isFullyBlockedToday && !isCurrentlyBlocked && Boolean(p.isFreeNow);
                 return (
                 <div 
                   key={p.id} 
@@ -1054,12 +1076,12 @@ export const BookingFlow: React.FC<{
                       borderRadius: '999px',
                       whiteSpace: 'nowrap',
                       flexShrink: 0,
-                      background: isInactive
+                      background: isInactive || isFullyBlockedToday
                         ? 'rgba(239,68,68,0.16)'
                         : isFreeNow
                         ? 'rgba(16,185,129,0.18)'
                         : 'rgba(245,158,11,0.15)',
-                      color: isInactive
+                      color: isInactive || isFullyBlockedToday
                         ? '#f87171'
                         : isFreeNow
                         ? '#34d399'
@@ -1068,6 +1090,10 @@ export const BookingFlow: React.FC<{
                   >
                     {isInactive
                       ? '⛔ No disponible'
+                      : isFullyBlockedToday
+                      ? '📅 No labora hoy'
+                      : isCurrentlyBlocked
+                      ? '🔒 Horario limitado hoy'
                       : isFreeNow
                       ? '● Libre ahora'
                       : p.isAttendingNow
@@ -1107,10 +1133,11 @@ export const BookingFlow: React.FC<{
                     const dateStr = `${y}-${m}-${dStr}`;
                     const isSelected = selectedDate === dateStr;
                     
-                    // CHECK IF DAY IS CLOSED IN SCHEDULE OR BLOCKED BY OWNER
+                    // CHECK IF DAY IS CLOSED IN SCHEDULE OR BLOCKED (FOR BUSINESS OR SELECTED PRO)
                     const dayNameRaw = date.toLocaleDateString('es-ES', { weekday: 'long' });
                     const scheduleDay = businessSchedule.find(s => normalizeDayKey(s.day) === normalizeDayKey(dayNameRaw));
-                    const isDayBlocked = Boolean(isDateFullyBlocked(lunchBreak, dateStr));
+                    const fullBlockObj = isDateFullyBlocked(lunchBreak, dateStr, selectedPro?.id);
+                    const isDayBlocked = Boolean(fullBlockObj);
                     const isClosed = (scheduleDay && !scheduleDay.isOpen) || isDayBlocked;
 
                     return (
@@ -1133,7 +1160,17 @@ export const BookingFlow: React.FC<{
                           opacity: isClosed ? 0.6 : 1
                         }}
                       >
-                        <span style={{ fontSize: '0.6rem', fontWeight: 800 }}>{isDayBlocked ? 'BLOQ.' : isClosed ? 'CERRADO' : offset === 0 ? 'HOY' : date.toLocaleDateString('es-ES', { weekday: 'short' }).toUpperCase()}</span>
+                        <span style={{ fontSize: '0.6rem', fontWeight: 800 }}>
+                          {isDayBlocked
+                            ? fullBlockObj?.staffId
+                              ? 'NO DISP.'
+                              : 'BLOQ.'
+                            : isClosed
+                            ? 'CERRADO'
+                            : offset === 0
+                            ? 'HOY'
+                            : date.toLocaleDateString('es-ES', { weekday: 'short' }).toUpperCase()}
+                        </span>
                         <span style={{ fontSize: '1rem', fontWeight: 800 }}>{date.getDate()}</span>
                       </button>
                     );
@@ -1161,8 +1198,10 @@ export const BookingFlow: React.FC<{
                 </div>
 
                 {(() => {
-                  const fullDayBlock = isDateFullyBlocked(lunchBreak, selectedDate);
+                  const fullDayBlock = isDateFullyBlocked(lunchBreak, selectedDate, selectedPro?.id);
                   if (fullDayBlock) {
+                    const isProSpecific = Boolean(fullDayBlock.staffId);
+                    const hasOtherActivePros = dbStaff.filter((p) => p.isActive !== false && p.id !== selectedPro?.id).length > 0;
                     return (
                       <div style={{
                         padding: '1.25rem',
@@ -1174,17 +1213,25 @@ export const BookingFlow: React.FC<{
                         color: '#fca5a5',
                       }}>
                         <div style={{ fontWeight: 900, marginBottom: '0.25rem', color: '#f87171' }}>
-                          ⛔ Día bloqueado por el negocio
+                          {isProSpecific
+                            ? `⛔ ${selectedPro?.name || 'Este profesional'} no labora este día`
+                            : '⛔ Día bloqueado por el negocio'}
                         </div>
                         <div>
                           {fullDayBlock.reason
-                            ? `Motivo: ${fullDayBlock.reason}. Selecciona otra fecha arriba.`
-                            : 'No se reciben citas este día. Prueba seleccionando otra fecha arriba.'}
+                            ? `Motivo: ${fullDayBlock.reason}. `
+                            : isProSpecific
+                            ? 'Tiene el día libre en esta fecha. '
+                            : 'No se reciben citas este día. '}
+                          {isProSpecific && hasOtherActivePros
+                            ? 'Selecciona otra fecha arriba o vuelve atrás para elegir otro profesional.'
+                            : 'Prueba seleccionando otra fecha arriba.'}
                         </div>
                       </div>
                     );
                   }
-                  const partialBlocks = getBlockedSlotsForDate(lunchBreak, selectedDate).filter((b) => !b.allDay && b.start && b.end);
+                  const partialBlocks = getBlockedSlotsForDate(lunchBreak, selectedDate, selectedPro?.id).filter((b) => !b.allDay && b.start && b.end);
+                  const hasProPartial = partialBlocks.some((b) => Boolean(b.staffId));
                   return partialBlocks.length > 0 ? (
                     <div style={{
                       marginBottom: '0.7rem',
@@ -1200,16 +1247,31 @@ export const BookingFlow: React.FC<{
                     }}>
                       <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--primary)' }} />
                       <span>
-                        <strong>{selectedDate === getTodayStr() ? 'Horario restringido hoy:' : 'Horario restringido en esta fecha:'}</strong> bloqueado{' '}
+                        <strong>
+                          {hasProPartial
+                            ? `Horario restringido para ${selectedPro?.name || 'este profesional'}:`
+                            : selectedDate === getTodayStr()
+                            ? 'Horario restringido hoy:'
+                            : 'Horario restringido en esta fecha:'}
+                        </strong>{' '}
+                        bloqueado{' '}
                         {partialBlocks
-                          .map((b) => `de ${formatSlotTime(b.start)} a ${formatSlotTime(b.end)}${b.reason ? ` (${b.reason})` : ''}`)
+                          .map((b) => {
+                            const desc =
+                              b.start === '00:00' && b.end === '12:00'
+                                ? `en la mañana (hasta ${formatSlotTime('12:00')})`
+                                : b.start === '12:00' && b.end === '23:59'
+                                ? `en la tarde (desde ${formatSlotTime('12:00')})`
+                                : `de ${formatSlotTime(b.start)} a ${formatSlotTime(b.end)}`;
+                            return `${desc}${b.reason ? ` (${b.reason})` : ''}`;
+                          })
                           .join(' · ')}
                       </span>
                     </div>
                   ) : null;
                 })()}
 
-                {isDateFullyBlocked(lunchBreak, selectedDate) ? null : timeSlots.length === 0 && currentDayCutoff ? (
+                {isDateFullyBlocked(lunchBreak, selectedDate, selectedPro?.id) ? null : timeSlots.length === 0 && currentDayCutoff ? (
                   <div className="animate-scale-in" style={{ 
                     padding: '1.5rem', 
                     background: 'rgba(239,68,68,0.05)', 

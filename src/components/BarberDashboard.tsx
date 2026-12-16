@@ -17,7 +17,7 @@ import { PricingPlans } from './PricingPlans';
 import { BankAccountsSharePanel } from './BankAccountsSharePanel';
 import { ChatMessageContent } from './ChatMessageContent';
 import { TimeInputPicker } from './TimeInputPicker';
-import { BlockedTimeSlot, TimeFormat, formatTimeDisplay, getBlockedSlotsForDate, isDateFullyBlocked, isTimeSlotBlocked, resolveBlockedSlots, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
+import { BlockedTimeSlot, TimeFormat, WEEKDAY_NAMES_ES, formatTimeDisplay, getBlockedSlotsForDate, getDayOfWeekFromDateStr, isDateFullyBlocked, isTimeSlotBlocked, resolveBlockedSlots, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import {
@@ -32,7 +32,7 @@ import {
   isAttachmentExpired,
 } from '../lib/orderFilesUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
-import { MessageCircle, Play, Check, X, TrendingUp, LayoutDashboard, Settings, Share2, Copy, QrCode, Plus, Calendar, Package, Wallet, Users, Clock, Scissors, ChevronRight, Search, CheckCircle2, Pause, AlertCircle, LogOut, Printer, HelpCircle, MoreVertical, CreditCard, Shield, ShieldAlert, Lock, User, BarChart2, FileText, Download, Edit, Trash2, LifeBuoy, Send, Building, Layers, Bell, BellOff, Rocket, Star, Crown, Zap, Sparkles, ShoppingBag, Phone } from 'lucide-react';
+import { MessageCircle, Play, Check, X, TrendingUp, LayoutDashboard, Settings, Share2, Copy, QrCode, Plus, Calendar, Package, Wallet, Users, Clock, Scissors, ChevronRight, Search, CheckCircle2, Pause, AlertCircle, LogOut, Printer, HelpCircle, MoreVertical, CreditCard, Shield, ShieldAlert, Lock, User, BarChart2, FileText, Download, Edit, Trash2, LifeBuoy, Send, Building, Layers, Bell, BellOff, Rocket, Star, Crown, Zap, Sparkles, ShoppingBag, Phone, Repeat } from 'lucide-react';
 
 
 interface Appointment {
@@ -85,6 +85,8 @@ const MOTIVATIONAL_QUOTES = [
 const AgendaCalendarView: React.FC<{ 
   appointments: Appointment[], 
   staff: any[], 
+  allStaff?: any[],
+  activeStaffId?: string | null,
   onRemove: (id: string) => void, 
   onEdit: (apt: Appointment) => void, 
   onWhatsAppAlert?: (apt: Appointment) => void, 
@@ -98,6 +100,8 @@ const AgendaCalendarView: React.FC<{
 }> = ({
   appointments,
   staff,
+  allStaff,
+  activeStaffId = null,
   onRemove,
   onEdit,
   onWhatsAppAlert,
@@ -113,10 +117,19 @@ const AgendaCalendarView: React.FC<{
   const [selectedDay, setSelectedDay] = useState<string | null>(initialTargetDate || getTodayStr());
   const [showBlockForm, setShowBlockForm] = useState(false);
   const [blockMode, setBlockMode] = useState<'all_day' | 'morning' | 'afternoon' | 'range'>('all_day');
+  const [blockTargetStaffId, setBlockTargetStaffId] = useState<string>('');
+  const [blockRepeatWeekly, setBlockRepeatWeekly] = useState<boolean>(false);
   const [blockStart, setBlockStart] = useState('12:00');
   const [blockEnd, setBlockEnd] = useState('18:00');
   const [blockReason, setBlockReason] = useState('');
   const [isSavingBlock, setIsSavingBlock] = useState(false);
+
+  const blockStaffOptions = (allStaff && allStaff.length > 0 ? allStaff : staff) || [];
+  const resolveStaffName = (staffId?: string | null) => {
+    if (!staffId) return 'Todo el negocio';
+    const found = blockStaffOptions.find((s: any) => s.id === staffId) || staff.find((s: any) => s.id === staffId);
+    return found?.name || 'Profesional';
+  };
 
   // Si cambia la fecha desde el exterior, actualizamos
   useEffect(() => {
@@ -146,7 +159,16 @@ const AgendaCalendarView: React.FC<{
   };
 
   const selectedAppointments = selectedDay ? appointments.filter(a => a.date === selectedDay && a.status !== 'cancelled' && a.status !== 'finished').sort((a,b) => a.time.localeCompare(b.time)) : [];
-  const selectedDayBlocks = selectedDay ? getBlockedSlotsForDate(lunchBreak, selectedDay) : [];
+  const selectedDayBlocks = selectedDay
+    ? (canManageBlocks
+        ? getBlockedSlotsForDate(lunchBreak, selectedDay, activeStaffId, { includeAllStaff: true })
+        : getBlockedSlotsForDate(lunchBreak, selectedDay, activeStaffId))
+    : [];
+  const selectedDayOfWeek = selectedDay ? getDayOfWeekFromDateStr(selectedDay) : null;
+  const selectedWeekdayName = selectedDayOfWeek !== null ? WEEKDAY_NAMES_ES[selectedDayOfWeek] : '';
+  const affectedAppointmentsCount = selectedAppointments.filter(
+    (apt) => !blockTargetStaffId || apt.staffId === blockTargetStaffId
+  ).length;
 
   const handleSaveDayBlock = async () => {
     if (!selectedDay || !onAddBlockedSlot) return;
@@ -157,18 +179,23 @@ const AgendaCalendarView: React.FC<{
       alert('La hora "Hasta" debe ser mayor que la hora "Desde".');
       return;
     }
+    const dow = getDayOfWeekFromDateStr(selectedDay);
     const newSlot: BlockedTimeSlot = {
       id: `blk-${Date.now()}`,
-      date: selectedDay,
+      ...(blockRepeatWeekly && dow !== null
+        ? { repeatWeekly: true, dayOfWeek: dow }
+        : { date: selectedDay, repeatWeekly: false }),
       allDay: isAllDay,
       start: isAllDay ? undefined : startVal,
       end: isAllDay ? undefined : endVal,
       reason: blockReason.trim(),
+      staffId: blockTargetStaffId || null,
     };
     setIsSavingBlock(true);
     try {
       await onAddBlockedSlot(newSlot);
       setBlockReason('');
+      setBlockRepeatWeekly(false);
       setShowBlockForm(false);
     } finally {
       setIsSavingBlock(false);
@@ -211,8 +238,12 @@ const AgendaCalendarView: React.FC<{
             const apts = getAppointmentsForDay(d);
             const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             const isSelected = selectedDay === dStr;
-            const dayBlocks = getBlockedSlotsForDate(lunchBreak, dStr);
-            const isFullBlocked = dayBlocks.some((b) => b.allDay);
+            const dayBlocks = activeStaffId
+              ? getBlockedSlotsForDate(lunchBreak, dStr, activeStaffId)
+              : getBlockedSlotsForDate(lunchBreak, dStr, null, { includeAllStaff: true });
+            const isFullBlocked = activeStaffId
+              ? dayBlocks.some((b) => b.allDay)
+              : dayBlocks.some((b) => b.allDay && !b.staffId);
             const hasPartialBlock = !isFullBlocked && dayBlocks.length > 0;
             return (
               <div 
@@ -294,7 +325,16 @@ const AgendaCalendarView: React.FC<{
               {canManageBlocks && onAddBlockedSlot && (
                 <button
                   type="button"
-                  onClick={() => setShowBlockForm((v) => !v)}
+                  onClick={() => {
+                    setShowBlockForm((v) => {
+                      const next = !v;
+                      if (next) {
+                        setBlockTargetStaffId(blockStaffOptions.length > 1 && activeStaffId ? activeStaffId : '');
+                        setBlockRepeatWeekly(false);
+                      }
+                      return next;
+                    });
+                  }}
                   className="btn btn-outline"
                   style={{
                     padding: '0.4rem 0.85rem',
@@ -329,7 +369,12 @@ const AgendaCalendarView: React.FC<{
               {selectedDayBlocks.map((blk) => {
                 const rangeLabel = blk.allDay
                   ? '⛔ Día completo bloqueado (sin citas)'
+                  : blk.start === '00:00' && blk.end === '12:00'
+                  ? '☀️ Medio día libre (Mañana · hasta 12:00 PM)'
+                  : blk.start === '12:00' && blk.end === '23:59'
+                  ? '🌆 Medio día libre (Tarde · desde 12:00 PM)'
                   : `🔒 Bloqueado de ${formatTimeDisplay(blk.start || '12:00', timeFormat)} a ${formatTimeDisplay(blk.end || '23:59', timeFormat)}`;
+                const isForOtherPro = Boolean(activeStaffId && blk.staffId && blk.staffId !== activeStaffId);
                 return (
                   <div
                     key={blk.id}
@@ -340,14 +385,45 @@ const AgendaCalendarView: React.FC<{
                       gap: '0.75rem',
                       padding: '0.65rem 0.85rem',
                       borderRadius: '10px',
-                      background: 'rgba(239,68,68,0.1)',
-                      border: '1px solid rgba(239,68,68,0.38)',
+                      background: isForOtherPro ? 'rgba(255,255,255,0.03)' : 'rgba(239,68,68,0.1)',
+                      border: isForOtherPro ? '1px dashed rgba(245,158,11,0.35)' : '1px solid rgba(239,68,68,0.38)',
+                      opacity: isForOtherPro ? 0.82 : 1,
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#fecaca' }}>{rangeLabel}</div>
+                    <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            fontSize: '0.64rem',
+                            fontWeight: 900,
+                            padding: '0.1rem 0.45rem',
+                            borderRadius: '999px',
+                            background: blk.staffId ? 'rgba(245,158,11,0.18)' : 'rgba(239,68,68,0.18)',
+                            color: blk.staffId ? 'var(--primary)' : '#fecaca',
+                            border: blk.staffId ? '1px solid rgba(245,158,11,0.4)' : '1px solid rgba(239,68,68,0.4)',
+                          }}
+                        >
+                          {blk.staffId ? `👤 ${resolveStaffName(blk.staffId)}` : '🏢 Todo el negocio'}
+                        </span>
+                        {blk.repeatWeekly && (
+                          <span
+                            style={{
+                              fontSize: '0.62rem',
+                              fontWeight: 900,
+                              padding: '0.1rem 0.45rem',
+                              borderRadius: '999px',
+                              background: 'rgba(99,102,241,0.18)',
+                              color: '#c7d2fe',
+                              border: '1px solid rgba(99,102,241,0.38)',
+                            }}
+                          >
+                            🔁 Todos los {WEEKDAY_NAMES_ES[blk.dayOfWeek ?? 0]}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: isForOtherPro ? 'var(--text)' : '#fecaca' }}>{rangeLabel}</div>
                       {blk.reason && (
-                        <div style={{ fontSize: '0.74rem', color: '#fca5a5', marginTop: '0.1rem' }}>
+                        <div style={{ fontSize: '0.74rem', color: isForOtherPro ? 'var(--text-muted)' : '#fca5a5' }}>
                           Motivo: {blk.reason}
                         </div>
                       )}
@@ -370,6 +446,7 @@ const AgendaCalendarView: React.FC<{
                           gap: '0.3rem',
                           flexShrink: 0,
                         }}
+                        title={blk.repeatWeekly ? 'Quitar bloqueo semanal' : 'Quitar bloqueo'}
                       >
                         <Trash2 size={13} /> Quitar
                       </button>
@@ -397,16 +474,109 @@ const AgendaCalendarView: React.FC<{
             >
               <div>
                 <div style={{ fontSize: '0.86rem', fontWeight: 900, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                  <Lock size={15} color="#f87171" /> Configurar bloqueo para este día
+                  <Lock size={15} color="#f87171" /> Configurar bloqueo / día libre
                 </div>
                 <p style={{ margin: '0.2rem 0 0', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                  Ideal para feriados, remodelación, medio día libre o diligencias. Los clientes no podrán agendar en el horario bloqueado.
+                  Elige si aplica a todo el negocio o a un profesional específico, y si es solo por esta fecha o todas las semanas.
                 </p>
               </div>
 
+              {/* Target Professional Selector */}
+              {blockStaffOptions.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.38rem' }}>
+                  <label style={{ fontSize: '0.67rem', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                    ¿A quién aplica?
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setBlockTargetStaffId('')}
+                      style={{
+                        padding: '0.4rem 0.72rem',
+                        borderRadius: '999px',
+                        border: blockTargetStaffId === '' ? '1.5px solid #f87171' : '1px solid var(--border)',
+                        background: blockTargetStaffId === '' ? 'rgba(239,68,68,0.16)' : 'var(--background)',
+                        color: blockTargetStaffId === '' ? '#fecaca' : 'var(--text)',
+                        fontSize: '0.74rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.32rem',
+                      }}
+                    >
+                      <Building size={13} /> Todo el negocio
+                    </button>
+                    {blockStaffOptions.map((pro: any) => {
+                      const active = blockTargetStaffId === pro.id;
+                      return (
+                        <button
+                          key={pro.id}
+                          type="button"
+                          onClick={() => setBlockTargetStaffId(pro.id)}
+                          style={{
+                            padding: '0.38rem 0.72rem 0.38rem 0.42rem',
+                            borderRadius: '999px',
+                            border: active ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                            background: active ? 'rgba(245,158,11,0.16)' : 'var(--background)',
+                            color: active ? 'var(--primary)' : 'var(--text)',
+                            fontSize: '0.74rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                          }}
+                        >
+                          {pro.imageUrl ? (
+                            <img src={pro.imageUrl} alt={pro.name} style={{ width: '18px', height: '18px', borderRadius: '50%', objectFit: 'cover' }} />
+                          ) : (
+                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', background: active ? 'var(--primary)' : 'rgba(255,255,255,0.14)', color: active ? '#000' : 'var(--text)', fontSize: '0.62rem', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                              {(pro.name || 'P').charAt(0).toUpperCase()}
+                            </span>
+                          )}
+                          <span>{pro.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Recurring Weekly Checkbox */}
+              {selectedWeekdayName && (
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '0.55rem',
+                    padding: '0.6rem 0.75rem',
+                    borderRadius: '10px',
+                    border: blockRepeatWeekly ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                    background: blockRepeatWeekly ? 'rgba(245,158,11,0.1)' : 'var(--background)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={blockRepeatWeekly}
+                    onChange={(e) => setBlockRepeatWeekly(e.target.checked)}
+                    style={{ marginTop: '2px', width: '16px', height: '16px', accentColor: 'var(--primary)', cursor: 'pointer', flexShrink: 0 }}
+                  />
+                  <div>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 800, color: blockRepeatWeekly ? 'var(--primary)' : 'var(--text)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <Repeat size={13} /> Repetir todas las semanas (todos los {selectedWeekdayName})
+                    </div>
+                    <div style={{ fontSize: '0.67rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
+                      Sin marcar: aplica solo a este día específico (ideal para feriados).
+                    </div>
+                  </div>
+                </label>
+              )}
+
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '0.45rem' }}>
                 {[
-                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Cerrado todo el día' },
+                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Cerrado / libre todo el día' },
                   { id: 'morning' as const, label: '☀️ Medio día (Mañana)', sub: 'Hasta 12:00 PM' },
                   { id: 'afternoon' as const, label: '🌆 Medio día (Tarde)', sub: 'Desde 12:00 PM' },
                   { id: 'range' as const, label: '🕒 Rango de horas', sub: 'Elegir inicio y fin' },
@@ -451,11 +621,11 @@ const AgendaCalendarView: React.FC<{
                 </div>
               )}
 
-              {selectedAppointments.length > 0 && (
+              {affectedAppointmentsCount > 0 && (
                 <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.32)', borderRadius: '8px', padding: '0.55rem 0.7rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                   <AlertCircle size={14} color="var(--primary)" style={{ flexShrink: 0 }} />
                   <span>
-                    Hay <strong>{selectedAppointments.length}</strong> cita(s) ya agendada(s) este día. Las nuevas reservas quedarán bloqueadas; si deseas, avisa a tus clientes por WhatsApp abajo.
+                    Hay <strong>{affectedAppointmentsCount}</strong> cita(s) ya agendada(s) este día{blockTargetStaffId ? ` con ${resolveStaffName(blockTargetStaffId)}` : ''}. Las nuevas reservas quedarán bloqueadas; si deseas, avisa a tus clientes por WhatsApp abajo.
                   </span>
                 </div>
               )}
@@ -463,7 +633,7 @@ const AgendaCalendarView: React.FC<{
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
                 <input
                   type="text"
-                  placeholder="Motivo opcional (Ej: Día feriado, Remodelación, Evento...)"
+                  placeholder={blockRepeatWeekly ? 'Motivo opcional (Ej: Día libre semanal, Medio día libre...)' : 'Motivo opcional (Ej: Día feriado, Remodelación, Evento...)'}
                   value={blockReason}
                   onChange={(e) => setBlockReason(e.target.value)}
                   style={{
@@ -4705,6 +4875,12 @@ const getPlanCapabilities = (planName: string) => {
             <AgendaCalendarView 
               appointments={appointments.filter((a) => matchesActiveStaffFilter(a.staffId))} 
               staff={visibleServiceStaff} 
+              allStaff={serviceStaff}
+              activeStaffId={
+                isStaffPro
+                  ? (currentStaffMember?.id || null)
+                  : (selectedStaffFilter && selectedStaffFilter !== 'all' ? selectedStaffFilter : null)
+              }
               onRemove={removeApt} 
               onWhatsAppAlert={sendWhatsAppAlert}
               initialTargetDate={targetAgendaDate}
@@ -4718,9 +4894,9 @@ const getPlanCapabilities = (planName: string) => {
                   ? tenantLunchBreak
                   : { start: '12:00', end: '13:00', enabled: false, days: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'], timeFormat };
                 const currentBlocks = resolveBlockedSlots(baseLunch);
-                const nextBlocked = [...currentBlocks, newSlot].sort((a, b) =>
-                  `${a.date} ${a.start || '00:00'}`.localeCompare(`${b.date} ${b.start || '00:00'}`)
-                );
+                const nextBlocked = resolveBlockedSlots({
+                  blockedSlots: [...currentBlocks, newSlot],
+                });
                 const nextLunchBreak = { ...baseLunch, blockedSlots: nextBlocked };
                 setTenantLunchBreak(nextLunchBreak);
                 await supabase.from('tenants').update({ lunch_break: nextLunchBreak }).eq('id', tenantId);
@@ -6505,10 +6681,10 @@ const getPlanCapabilities = (planName: string) => {
               {/* Suggested open slots for the chosen date (super handy when relocating overdue turns) */}
               {(() => {
                 if (!editingApt.date || weeksSchedule.length === 0) return null;
-                if (isDateFullyBlocked(tenantLunchBreak, editingApt.date)) {
+                if (isDateFullyBlocked(tenantLunchBreak, editingApt.date, editingApt.staffId)) {
                   return (
                     <div style={{ fontSize: '0.73rem', color: '#fca5a5', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', padding: '0.5rem 0.65rem', borderRadius: '8px' }}>
-                      ⛔ Esta fecha está marcada como bloqueada día completo.
+                      ⛔ Esta fecha está marcada como bloqueada / día libre completo.
                     </div>
                   );
                 }
@@ -6541,7 +6717,7 @@ const getPlanCapabilities = (planName: string) => {
                 const freeSlots: string[] = [];
                 for (let cur = sh * 60 + sm; cur + stepMin <= eh * 60 + em; cur += stepMin) {
                   if (isTodayEdit && cur <= nowTotalMin) continue;
-                  if (isTimeSlotBlocked(tenantLunchBreak, editingApt.date, cur, cur + stepMin)) continue;
+                  if (isTimeSlotBlocked(tenantLunchBreak, editingApt.date, cur, cur + stepMin, editingApt.staffId)) continue;
                   const overlaps = dayBusy.some((b) => {
                     const [bh, bm] = (b.time || '00:00').split(':').map(Number);
                     const bStart = bh * 60 + bm;

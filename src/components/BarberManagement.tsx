@@ -5,7 +5,7 @@ import {
   Smile, Wind, Droplets, Briefcase, ShoppingBag, Bold, Italic, Underline, Type, 
   Image as ImageIcon, Eye, X, Minus, Sparkles, Cross, Wrench, Shield, Calculator, Building, 
   Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Camera,
-  Megaphone, Lock, ExternalLink, MapPin, Navigation, Landmark, Copy, Check, MessageCircle, Share2
+  Megaphone, Lock, ExternalLink, MapPin, Navigation, Landmark, Copy, Check, MessageCircle, Share2, Repeat
 } from 'lucide-react';
 
 import { supabase } from '../lib/supabase';
@@ -14,8 +14,20 @@ import { compressImage, formatBytes } from '../lib/imageCompression';
 import { BUSINESS_NICHE_PRESETS, getPresetById, resolveNichePresetFromTenant } from '../lib/businessPresets';
 import { parseCoordsFromMapUrl, buildGoogleMapsUrl } from '../lib/geoUtils';
 import { formatMoneyValue, formatServicePrice, mergeFavoritePrices, normalizeFavoritePrices, setLocalFavoritePrices } from '../lib/priceUtils';
-import { findTitularStaffId } from '../lib/staffOrderUtils';
-import { BlockedTimeSlot, TimeFormat, formatTimeDisplay, resolveAllowMultiBooking, resolveBlockedSlots, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
+import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
+import {
+  BlockedTimeSlot,
+  TimeFormat,
+  WEEKDAY_NAMES_ES,
+  WEEKDAY_ORDER_MON_FIRST,
+  WEEKDAY_SHORT_ES,
+  formatTimeDisplay,
+  getDayOfWeekFromDateStr,
+  resolveAllowMultiBooking,
+  resolveBlockedSlots,
+  resolveTimeFormat,
+  splitHoursRange,
+} from '../lib/scheduleUtils';
 import { TimeInputPicker } from './TimeInputPicker';
 import {
   ACCOUNT_TYPE_OPTIONS,
@@ -152,17 +164,31 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
   };
   const [blockDraft, setBlockDraft] = useState<{
     date: string;
+    repeatWeekly: boolean;
+    dayOfWeek: number;
+    staffId: string;
     mode: 'range' | 'morning' | 'afternoon' | 'all_day';
     start: string;
     end: string;
     reason: string;
   }>({
     date: getTodayLocalDateStr(),
-    mode: 'afternoon',
-    start: '14:00',
-    end: '19:00',
+    repeatWeekly: false,
+    dayOfWeek: new Date().getDay(),
+    staffId: '',
+    mode: 'all_day',
+    start: '12:00',
+    end: '18:00',
     reason: '',
   });
+  const [serviceStaff, setServiceStaff] = useState<{
+    id: string;
+    name: string;
+    role: string;
+    imageUrl?: string;
+    isActive: boolean;
+    isTitular?: boolean;
+  }[]>([]);
   const [isSavingBlock, setIsSavingBlock] = useState(false);
   const [brand, setBrand] = useState({
     name: '',
@@ -319,6 +345,18 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
             professionalName: titularRow.name || '', 
             professionalTitle: titularRow.role || '' 
           }));
+          const orderedPros = sortStaffTitularFirst(
+            stData.filter((s: any) => s.access_role !== 'receptionist'),
+            tenant as any
+          ).map((s: any) => ({
+            id: s.id,
+            name: s.name || 'Profesional',
+            role: s.role || 'Profesional',
+            imageUrl: s.image_url || '',
+            isActive: s.is_active !== false,
+            isTitular: Boolean(s.isTitular),
+          }));
+          setServiceStaff(orderedPros);
         }
       }
     }
@@ -2263,7 +2301,32 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
               </div>
             </div>
 
-            <h3 style={{ fontSize: '1.125rem', fontWeight: 700, margin: 0 }}>Disponibilidad Semanal</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <h3 style={{ fontSize: '1.125rem', fontWeight: 700, margin: 0 }}>Disponibilidad Semanal del Negocio</h3>
+                {weeksSchedule.some((d) => !d.isOpen) && (
+                  <button
+                    type="button"
+                    onClick={() => setWeeksSchedule((prev) => prev.map((d) => ({ ...d, isOpen: true })))}
+                    style={{
+                      padding: '0.35rem 0.7rem',
+                      borderRadius: '999px',
+                      border: '1px solid rgba(245,158,11,0.45)',
+                      background: 'rgba(245,158,11,0.12)',
+                      color: 'var(--primary)',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ✓ Abrir Lunes a Domingo
+                  </button>
+                )}
+              </div>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.4 }}>
+                Activa todos los días oficiales en que abre el local. Si un profesional tiene un día libre o medio día libre cada semana, configúralo abajo en <strong>Bloqueos y Días Libres</strong>.
+              </p>
+            </div>
             
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {weeksSchedule.map((item, idx) => {
@@ -2534,7 +2597,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
               })()}
             </div>
 
-            {/* Bloqueos Especiales de Horario (tardes, mañanas, rangos o días puntuales) */}
+            {/* Bloqueos Especiales y Días Libres (por negocio o por profesional, puntual o semanal) */}
             <div
               style={{
                 padding: '1.1rem',
@@ -2548,79 +2611,223 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
             >
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 850, fontSize: '0.92rem', color: '#fca5a5', textTransform: 'uppercase' }}>
-                  <Lock size={16} color="#f87171" /> Bloquear Días Feriados, Medio Día o Rango de Horas
+                  <Lock size={16} color="#f87171" /> Bloquear Días Feriados, Días Libres o Medio Día
                 </div>
                 <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: '0.25rem 0 0', lineHeight: 1.4 }}>
-                  Ideal para feriados, remodelaciones, medio día libre o rangos específicos. Impide que los clientes agenden citas en esa fecha u horario sin modificar tu horario oficial de la semana.
+                  Aplica un bloqueo a <strong>todo el negocio</strong> (feriados, cierre general) o a un <strong>profesional específico</strong> (día libre o medio día). Elige si es una sola fecha o si se repite todas las semanas.
                 </p>
               </div>
 
-              {/* Date + Quick Day Buttons */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'flex-end' }}>
-                <div style={{ flex: '1 1 170px' }}>
-                  <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>FECHA A BLOQUEAR</label>
-                  <input
-                    type="date"
-                    min={getTodayLocalDateStr()}
-                    value={blockDraft.date}
-                    onChange={(e) => setBlockDraft({ ...blockDraft, date: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: '0.55rem 0.7rem',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--surface)',
-                      border: '1px solid var(--border)',
-                      color: 'var(--text)',
-                      fontSize: '0.84rem',
-                      fontWeight: 700,
-                    }}
-                  />
+              {/* Target Scope: Entire Business vs Specific Professional */}
+              {serviceStaff.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                  <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase' }}>
+                    ¿A quién aplica este bloqueo / día libre?
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setBlockDraft({ ...blockDraft, staffId: '' })}
+                      style={{
+                        padding: '0.45rem 0.75rem',
+                        borderRadius: '999px',
+                        border: blockDraft.staffId === '' ? '1.5px solid #f87171' : '1px solid var(--border)',
+                        background: blockDraft.staffId === '' ? 'rgba(239,68,68,0.16)' : 'var(--surface)',
+                        color: blockDraft.staffId === '' ? '#fecaca' : 'var(--text)',
+                        fontSize: '0.76rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                      }}
+                    >
+                      <Building size={13} /> Todo el negocio
+                    </button>
+                    {serviceStaff.map((pro) => {
+                      const active = blockDraft.staffId === pro.id;
+                      return (
+                        <button
+                          key={pro.id}
+                          type="button"
+                          onClick={() => setBlockDraft({ ...blockDraft, staffId: pro.id })}
+                          style={{
+                            padding: '0.42rem 0.75rem 0.42rem 0.45rem',
+                            borderRadius: '999px',
+                            border: active ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                            background: active ? 'rgba(245,158,11,0.16)' : 'var(--surface)',
+                            color: active ? 'var(--primary)' : 'var(--text)',
+                            fontSize: '0.76rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.38rem',
+                            opacity: pro.isActive ? 1 : 0.65,
+                          }}
+                        >
+                          {pro.imageUrl ? (
+                            <img src={pro.imageUrl} alt={pro.name} style={{ width: '18px', height: '18px', borderRadius: '50%', objectFit: 'cover' }} />
+                          ) : (
+                            <span style={{ width: '18px', height: '18px', borderRadius: '50%', background: active ? 'var(--primary)' : 'rgba(255,255,255,0.14)', color: active ? '#000' : 'var(--text)', fontSize: '0.62rem', fontWeight: 900, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                              {pro.name.charAt(0).toUpperCase()}
+                            </span>
+                          )}
+                          <span>{pro.name}</span>
+                          {pro.isTitular && serviceStaff.length > 1 && <span style={{ fontSize: '0.62rem' }}>★</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                    {blockDraft.staffId === ''
+                      ? 'Cerrará las citas para todo el negocio en el horario elegido.'
+                      : `Solo bloqueará la agenda de ${serviceStaff.find((s) => s.id === blockDraft.staffId)?.name || 'este profesional'}. Los demás seguirán disponibles.`}
+                  </span>
                 </div>
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => setBlockDraft({ ...blockDraft, date: getTodayLocalDateStr() })}
-                    style={{
-                      padding: '0.55rem 0.75rem',
-                      borderRadius: 'var(--radius-sm)',
-                      border: blockDraft.date === getTodayLocalDateStr() ? '1.5px solid var(--primary)' : '1px solid var(--border)',
-                      background: blockDraft.date === getTodayLocalDateStr() ? 'rgba(245,158,11,0.14)' : 'var(--surface)',
-                      color: blockDraft.date === getTodayLocalDateStr() ? 'var(--primary)' : 'var(--text-muted)',
-                      fontSize: '0.75rem',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Hoy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() + 1);
-                      const tom = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                      setBlockDraft({ ...blockDraft, date: tom });
-                    }}
-                    style={{
-                      padding: '0.55rem 0.75rem',
-                      borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--border)',
-                      background: 'var(--surface)',
-                      color: 'var(--text-muted)',
-                      fontSize: '0.75rem',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Mañana
-                  </button>
+              )}
+
+              {/* Frequency Toggle: Recurring Weekly Checkbox vs Single Specific Date */}
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.6rem',
+                  padding: '0.65rem 0.8rem',
+                  borderRadius: '10px',
+                  border: blockDraft.repeatWeekly ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                  background: blockDraft.repeatWeekly ? 'rgba(245,158,11,0.1)' : 'var(--surface)',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={blockDraft.repeatWeekly}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    const syncedDow = getDayOfWeekFromDateStr(blockDraft.date) ?? blockDraft.dayOfWeek;
+                    setBlockDraft({ ...blockDraft, repeatWeekly: checked, dayOfWeek: syncedDow });
+                  }}
+                  style={{ marginTop: '2px', width: '17px', height: '17px', accentColor: 'var(--primary)', cursor: 'pointer', flexShrink: 0 }}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 800, color: blockDraft.repeatWeekly ? 'var(--primary)' : 'var(--text)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <Repeat size={14} /> Repetir todas las semanas (día libre semanal fijo)
+                  </div>
+                  <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', marginTop: '0.12rem' }}>
+                    Déjalo sin marcar si es un solo día específico (como un feriado o diligencia puntual).
+                  </div>
                 </div>
-              </div>
+              </label>
+
+              {/* Weekday Selector (when repeatWeekly) OR Specific Date Picker (when single date) */}
+              {blockDraft.repeatWeekly ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase' }}>
+                    DÍA DE LA SEMANA QUE SE REPITE
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    {WEEKDAY_ORDER_MON_FIRST.map((dow) => {
+                      const active = blockDraft.dayOfWeek === dow;
+                      return (
+                        <button
+                          key={dow}
+                          type="button"
+                          onClick={() => setBlockDraft({ ...blockDraft, dayOfWeek: dow })}
+                          style={{
+                            padding: '0.45rem 0.72rem',
+                            borderRadius: '999px',
+                            border: active ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                            background: active ? 'rgba(245,158,11,0.18)' : 'var(--surface)',
+                            color: active ? 'var(--primary)' : 'var(--text-muted)',
+                            fontSize: '0.76rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {WEEKDAY_SHORT_ES[dow]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--primary)', fontWeight: 700 }}>
+                    🔁 Se aplicará automáticamente todos los {WEEKDAY_NAMES_ES[blockDraft.dayOfWeek]}.
+                  </span>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'flex-end' }}>
+                  <div style={{ flex: '1 1 170px' }}>
+                    <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>FECHA ESPECÍFICA A BLOQUEAR</label>
+                    <input
+                      type="date"
+                      min={getTodayLocalDateStr()}
+                      value={blockDraft.date}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const dow = getDayOfWeekFromDateStr(val);
+                        setBlockDraft({ ...blockDraft, date: val, ...(dow !== null ? { dayOfWeek: dow } : {}) });
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '0.55rem 0.7rem',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--surface)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text)',
+                        fontSize: '0.84rem',
+                        fontWeight: 700,
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = getTodayLocalDateStr();
+                        setBlockDraft({ ...blockDraft, date: t, dayOfWeek: getDayOfWeekFromDateStr(t) ?? blockDraft.dayOfWeek });
+                      }}
+                      style={{
+                        padding: '0.55rem 0.75rem',
+                        borderRadius: 'var(--radius-sm)',
+                        border: blockDraft.date === getTodayLocalDateStr() ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                        background: blockDraft.date === getTodayLocalDateStr() ? 'rgba(245,158,11,0.14)' : 'var(--surface)',
+                        color: blockDraft.date === getTodayLocalDateStr() ? 'var(--primary)' : 'var(--text-muted)',
+                        fontSize: '0.75rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Hoy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const d = new Date();
+                        d.setDate(d.getDate() + 1);
+                        const tom = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                        setBlockDraft({ ...blockDraft, date: tom, dayOfWeek: d.getDay() });
+                      }}
+                      style={{
+                        padding: '0.55rem 0.75rem',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface)',
+                        color: 'var(--text-muted)',
+                        fontSize: '0.75rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Mañana
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Block Type Presets */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '0.45rem' }}>
                 {[
-                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Feriado / cerrado todo el día' },
+                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Feriado o día libre completo' },
                   { id: 'morning' as const, label: '☀️ Medio día (Mañana)', sub: 'Hasta 12:00 PM' },
                   { id: 'afternoon' as const, label: '🌆 Medio día (Tarde)', sub: 'Desde 12:00 PM' },
                   { id: 'range' as const, label: '🕒 Rango de horas', sub: 'Elegir inicio y fin' },
@@ -2634,7 +2841,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                         setBlockDraft({
                           ...blockDraft,
                           mode: opt.id,
-                          start: opt.id === 'afternoon' ? '12:00' : opt.id === 'morning' ? '06:00' : blockDraft.start,
+                          start: opt.id === 'afternoon' ? '12:00' : opt.id === 'morning' ? '00:00' : blockDraft.start,
                           end: opt.id === 'afternoon' ? '23:59' : opt.id === 'morning' ? '12:00' : blockDraft.end,
                         })
                       }
@@ -2679,7 +2886,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
                 <input
                   type="text"
-                  placeholder="Motivo opcional (Ej: Día feriado, Remodelación, Diligencia...)"
+                  placeholder={blockDraft.repeatWeekly ? 'Motivo opcional (Ej: Día libre semanal, Medio día libre...)' : 'Motivo opcional (Ej: Día feriado, Remodelación, Diligencia...)'}
                   value={blockDraft.reason}
                   onChange={(e) => setBlockDraft({ ...blockDraft, reason: e.target.value })}
                   style={{
@@ -2694,9 +2901,9 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                 />
                 <button
                   type="button"
-                  disabled={isSavingBlock || !blockDraft.date}
+                  disabled={isSavingBlock || (!blockDraft.repeatWeekly && !blockDraft.date)}
                   onClick={async () => {
-                    if (!blockDraft.date) return;
+                    if (!blockDraft.repeatWeekly && !blockDraft.date) return;
                     const isAllDay = blockDraft.mode === 'all_day';
                     const startVal = blockDraft.mode === 'afternoon' ? '12:00' : blockDraft.mode === 'morning' ? '00:00' : blockDraft.start;
                     const endVal = blockDraft.mode === 'afternoon' ? '23:59' : blockDraft.mode === 'morning' ? '12:00' : blockDraft.end;
@@ -2706,15 +2913,18 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                     }
                     const newSlot: BlockedTimeSlot = {
                       id: `blk-${Date.now()}`,
-                      date: blockDraft.date,
+                      ...(blockDraft.repeatWeekly
+                        ? { repeatWeekly: true, dayOfWeek: blockDraft.dayOfWeek }
+                        : { date: blockDraft.date, repeatWeekly: false }),
                       allDay: isAllDay,
                       start: isAllDay ? undefined : startVal,
                       end: isAllDay ? undefined : endVal,
                       reason: blockDraft.reason.trim(),
+                      staffId: blockDraft.staffId || null,
                     };
-                    const nextBlocked = [...(lunchBreak.blockedSlots || []), newSlot].sort((a, b) =>
-                      `${a.date} ${a.start || '00:00'}`.localeCompare(`${b.date} ${b.start || '00:00'}`)
-                    );
+                    const nextBlocked = resolveBlockedSlots({
+                      blockedSlots: [...(lunchBreak.blockedSlots || []), newSlot],
+                    });
                     const nextLunchBreak = { ...lunchBreak, blockedSlots: nextBlocked };
                     setLunchBreak(nextLunchBreak);
                     setBlockDraft({ ...blockDraft, reason: '' });
@@ -2744,37 +2954,49 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  <Plus size={15} /> {isSavingBlock ? 'Guardando...' : 'Bloquear Horario'}
+                  <Plus size={15} /> {isSavingBlock ? 'Guardando...' : 'Guardar Bloqueo'}
                 </button>
               </div>
 
               {/* Active Blocked Slots List */}
               {(() => {
                 const todayKey = getTodayLocalDateStr();
-                const activeBlocks = (lunchBreak.blockedSlots || []).filter((b) => b.date >= todayKey);
+                const activeBlocks = (lunchBreak.blockedSlots || []).filter(
+                  (b) => b.repeatWeekly || (b.date && b.date >= todayKey)
+                );
                 if (activeBlocks.length === 0) {
                   return (
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', padding: '0.5rem 0.65rem', borderRadius: '8px', background: 'rgba(255,255,255,0.02)', border: '1px dashed var(--border)' }}>
-                      No tienes bloqueos especiales activos. Todos tus horarios oficiales están abiertos.
+                      No tienes bloqueos ni días libres especiales activos. Todos tus horarios oficiales están abiertos.
                     </div>
                   );
                 }
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                     <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#fca5a5', textTransform: 'uppercase' }}>
-                      Bloqueos activos ({activeBlocks.length})
+                      Bloqueos y días libres activos ({activeBlocks.length})
                     </div>
                     {activeBlocks.map((blk) => {
-                      const [by, bm, bd] = blk.date.split('-').map(Number);
-                      const dateLabel = new Date(by, bm - 1, bd).toLocaleDateString('es-ES', {
-                        weekday: 'short',
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      });
+                      const isWeekly = Boolean(blk.repeatWeekly);
+                      const whenLabel = isWeekly
+                        ? `Todos los ${WEEKDAY_NAMES_ES[blk.dayOfWeek ?? 0]}`
+                        : (() => {
+                            const [by, bm, bd] = (blk.date || todayKey).split('-').map(Number);
+                            return new Date(by, bm - 1, bd).toLocaleDateString('es-ES', {
+                              weekday: 'short',
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            });
+                          })();
                       const rangeLabel = blk.allDay
                         ? 'Día completo'
+                        : blk.start === '00:00' && blk.end === '12:00'
+                        ? 'Medio día (Mañana)'
+                        : blk.start === '12:00' && blk.end === '23:59'
+                        ? 'Medio día (Tarde)'
                         : `${formatTimeDisplay(blk.start || '12:00', lunchBreak.timeFormat)} – ${formatTimeDisplay(blk.end || '23:59', lunchBreak.timeFormat)}`;
+                      const staffObj = blk.staffId ? serviceStaff.find((s) => s.id === blk.staffId) : null;
                       return (
                         <div
                           key={blk.id}
@@ -2783,18 +3005,48 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             gap: '0.6rem',
-                            padding: '0.6rem 0.75rem',
+                            padding: '0.65rem 0.78rem',
                             borderRadius: '10px',
                             background: 'var(--surface)',
-                            border: '1px solid rgba(239,68,68,0.35)',
+                            border: isWeekly ? '1px solid rgba(245,158,11,0.4)' : '1px solid rgba(239,68,68,0.35)',
                           }}
                         >
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text)', textTransform: 'capitalize' }}>
-                              {dateLabel} · <span style={{ color: '#f87171' }}>{rangeLabel}</span>
+                          <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.24rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  fontSize: '0.65rem',
+                                  fontWeight: 900,
+                                  padding: '0.12rem 0.45rem',
+                                  borderRadius: '999px',
+                                  background: blk.staffId ? 'rgba(245,158,11,0.16)' : 'rgba(239,68,68,0.16)',
+                                  color: blk.staffId ? 'var(--primary)' : '#fca5a5',
+                                  border: blk.staffId ? '1px solid rgba(245,158,11,0.38)' : '1px solid rgba(239,68,68,0.38)',
+                                }}
+                              >
+                                {blk.staffId ? `👤 ${staffObj?.name || 'Profesional'}` : '🏢 Todo el negocio'}
+                              </span>
+                              {isWeekly && (
+                                <span
+                                  style={{
+                                    fontSize: '0.63rem',
+                                    fontWeight: 900,
+                                    padding: '0.12rem 0.45rem',
+                                    borderRadius: '999px',
+                                    background: 'rgba(99,102,241,0.16)',
+                                    color: '#c7d2fe',
+                                    border: '1px solid rgba(99,102,241,0.35)',
+                                  }}
+                                >
+                                  🔁 Semanal
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text)', textTransform: isWeekly ? 'none' : 'capitalize' }}>
+                              {whenLabel} · <span style={{ color: '#f87171' }}>{rangeLabel}</span>
                             </div>
                             {blk.reason && (
-                              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
+                              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                                 {blk.reason}
                               </div>
                             )}

@@ -2,11 +2,35 @@ export type TimeFormat = '12h' | '24h';
 
 export interface BlockedTimeSlot {
   id: string;
-  date: string; // YYYY-MM-DD
+  date?: string; // YYYY-MM-DD (required when !repeatWeekly; optional reference when repeatWeekly)
   allDay: boolean;
   start?: string; // HH:mm (24h)
   end?: string; // HH:mm (24h)
   reason?: string;
+  staffId?: string | null; // null/undefined = entire business; UUID = specific professional only
+  repeatWeekly?: boolean; // true = repeats every week on dayOfWeek
+  dayOfWeek?: number; // 0 = Domingo, 1 = Lunes, ..., 6 = Sábado
+}
+
+export const WEEKDAY_NAMES_ES = [
+  'Domingo',
+  'Lunes',
+  'Martes',
+  'Miércoles',
+  'Jueves',
+  'Viernes',
+  'Sábado',
+] as const;
+
+export const WEEKDAY_SHORT_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
+
+export const WEEKDAY_ORDER_MON_FIRST: number[] = [1, 2, 3, 4, 5, 6, 0];
+
+export function getDayOfWeekFromDateStr(dateStr?: string | null): number | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if ([y, m, d].some(Number.isNaN)) return null;
+  return new Date(y, m - 1, d).getDay();
 }
 
 export interface ScheduleDayItem {
@@ -62,27 +86,94 @@ export function resolveBlockedSlots(lunchBreak?: any): BlockedTimeSlot[] {
     return [];
   }
   return lunchBreak.blockedSlots
-    .filter((b: any) => b && typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date))
-    .map((b: any, idx: number) => ({
-      id: typeof b.id === 'string' && b.id ? b.id : `blk-${b.date}-${idx}`,
-      date: b.date,
-      allDay: Boolean(b.allDay),
-      start: typeof b.start === 'string' ? parseTimeTo24h(b.start) : undefined,
-      end: typeof b.end === 'string' ? parseTimeTo24h(b.end) : undefined,
-      reason: typeof b.reason === 'string' ? b.reason : '',
-    }))
-    .sort((a: BlockedTimeSlot, b: BlockedTimeSlot) =>
-      `${a.date} ${a.start || '00:00'}`.localeCompare(`${b.date} ${b.start || '00:00'}`)
-    );
+    .filter((b: any) => {
+      if (!b || typeof b !== 'object') return false;
+      const isWeekly = Boolean(b.repeatWeekly);
+      if (isWeekly) {
+        const dow =
+          typeof b.dayOfWeek === 'number' && b.dayOfWeek >= 0 && b.dayOfWeek <= 6
+            ? b.dayOfWeek
+            : getDayOfWeekFromDateStr(b.date);
+        return dow !== null;
+      }
+      return typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date);
+    })
+    .map((b: any, idx: number) => {
+      const isWeekly = Boolean(b.repeatWeekly);
+      const validDate =
+        typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : undefined;
+      const resolvedDow = isWeekly
+        ? typeof b.dayOfWeek === 'number' && b.dayOfWeek >= 0 && b.dayOfWeek <= 6
+          ? b.dayOfWeek
+          : getDayOfWeekFromDateStr(validDate) ?? undefined
+        : undefined;
+      const normalizedStaffId =
+        typeof b.staffId === 'string' && b.staffId.trim() ? b.staffId.trim() : null;
+      return {
+        id: typeof b.id === 'string' && b.id ? b.id : `blk-${validDate || `w${resolvedDow ?? 0}`}-${idx}`,
+        date: validDate,
+        allDay: Boolean(b.allDay),
+        start: typeof b.start === 'string' ? parseTimeTo24h(b.start) : undefined,
+        end: typeof b.end === 'string' ? parseTimeTo24h(b.end) : undefined,
+        reason: typeof b.reason === 'string' ? b.reason : '',
+        staffId: normalizedStaffId,
+        repeatWeekly: isWeekly,
+        dayOfWeek: resolvedDow,
+      } as BlockedTimeSlot;
+    })
+    .sort((a: BlockedTimeSlot, b: BlockedTimeSlot) => {
+      if (Boolean(a.repeatWeekly) !== Boolean(b.repeatWeekly)) {
+        return a.repeatWeekly ? -1 : 1;
+      }
+      if (a.repeatWeekly && b.repeatWeekly) {
+        const ordA = ((a.dayOfWeek ?? 0) + 6) % 7;
+        const ordB = ((b.dayOfWeek ?? 0) + 6) % 7;
+        if (ordA !== ordB) return ordA - ordB;
+        return (a.start || '00:00').localeCompare(b.start || '00:00');
+      }
+      return `${a.date || ''} ${a.start || '00:00'}`.localeCompare(`${b.date || ''} ${b.start || '00:00'}`);
+    });
 }
 
-export function getBlockedSlotsForDate(lunchBreak: any, dateStr: string): BlockedTimeSlot[] {
+export function doesBlockMatchDate(block: BlockedTimeSlot, dateStr: string): boolean {
+  if (!dateStr) return false;
+  if (block.repeatWeekly) {
+    const targetDow = getDayOfWeekFromDateStr(dateStr);
+    const blockDow =
+      typeof block.dayOfWeek === 'number' ? block.dayOfWeek : getDayOfWeekFromDateStr(block.date);
+    return targetDow !== null && blockDow !== null && targetDow === blockDow;
+  }
+  return block.date === dateStr;
+}
+
+export function doesBlockMatchStaff(block: BlockedTimeSlot, staffId?: string | null): boolean {
+  // Global block (no staffId) always applies to everyone
+  if (!block.staffId) return true;
+  // Specific-staff block only applies when checking that exact professional
+  if (!staffId || staffId === 'any' || staffId === 'all') return false;
+  return block.staffId === staffId;
+}
+
+export function getBlockedSlotsForDate(
+  lunchBreak: any,
+  dateStr: string,
+  staffId?: string | null,
+  options?: { includeAllStaff?: boolean }
+): BlockedTimeSlot[] {
   if (!dateStr) return [];
-  return resolveBlockedSlots(lunchBreak).filter((b) => b.date === dateStr);
+  return resolveBlockedSlots(lunchBreak).filter((b) => {
+    if (!doesBlockMatchDate(b, dateStr)) return false;
+    if (options?.includeAllStaff) return true;
+    return doesBlockMatchStaff(b, staffId);
+  });
 }
 
-export function isDateFullyBlocked(lunchBreak: any, dateStr: string): BlockedTimeSlot | null {
-  const blocks = getBlockedSlotsForDate(lunchBreak, dateStr);
+export function isDateFullyBlocked(
+  lunchBreak: any,
+  dateStr: string,
+  staffId?: string | null
+): BlockedTimeSlot | null {
+  const blocks = getBlockedSlotsForDate(lunchBreak, dateStr, staffId);
   return blocks.find((b) => b.allDay) || null;
 }
 
@@ -90,9 +181,10 @@ export function isTimeSlotBlocked(
   lunchBreak: any,
   dateStr: string,
   slotStartMin: number,
-  slotEndMin: number
+  slotEndMin: number,
+  staffId?: string | null
 ): BlockedTimeSlot | null {
-  const blocks = getBlockedSlotsForDate(lunchBreak, dateStr);
+  const blocks = getBlockedSlotsForDate(lunchBreak, dateStr, staffId);
   for (const b of blocks) {
     if (b.allDay) return b;
     if (b.start && b.end) {
@@ -332,7 +424,7 @@ export function computeTodayAvailability(params: {
   });
   const todayFormatted = rawFormatted.charAt(0).toUpperCase() + rawFormatted.slice(1);
 
-  const fullBlock = isDateFullyBlocked(params.lunchBreak, todayDateStr);
+  const fullBlock = isDateFullyBlocked(params.lunchBreak, todayDateStr, params.staffId || null);
   if (fullBlock) {
     return {
       todayDateStr,
@@ -421,42 +513,6 @@ export function computeTodayAvailability(params: {
   }
 
   const nowTotalMin = now.getHours() * 60 + now.getMinutes();
-  const candidateSlots: number[] = [];
-  let cur = startH * 60 + startM;
-
-  while (cur + stepMinutes <= endTotalMinutes) {
-    const slotEnd = cur + stepMinutes;
-    if (lunchStart >= 0 && lunchEnd > lunchStart && cur < lunchEnd && slotEnd > lunchStart) {
-      cur = lunchEnd > cur ? lunchEnd : cur + stepMinutes;
-      continue;
-    }
-    const manualBlock = isTimeSlotBlocked(lunch, todayDateStr, cur, slotEnd);
-    if (manualBlock) {
-      if (manualBlock.end) {
-        const [beH, beM] = manualBlock.end.split(':').map(Number);
-        const blockEndMin = !Number.isNaN(beH) && !Number.isNaN(beM) ? beH * 60 + beM : cur + stepMinutes;
-        cur = blockEndMin > cur ? blockEndMin : cur + stepMinutes;
-      } else {
-        cur += stepMinutes;
-      }
-      continue;
-    }
-    if (cur > nowTotalMin) {
-      candidateSlots.push(cur);
-    }
-    cur += stepMinutes;
-  }
-
-  if (candidateSlots.length === 0) {
-    return {
-      todayDateStr,
-      todayFormatted,
-      availableCount: 0,
-      nextAvailableTime: null,
-      isClosedToday: false,
-      isFullyBlockedToday: false,
-    };
-  }
 
   // Active professionals to check
   const allActivePros = (params.staff || []).filter((s) => s.isActive !== false && s.accessRole !== 'receptionist');
@@ -477,6 +533,22 @@ export function computeTodayAvailability(params: {
     };
   }
 
+  // If every active professional to check has a full-day block today, report fully blocked
+  const fullBlockChecks = prosToCheck.map((pro) =>
+    isDateFullyBlocked(lunch, todayDateStr, pro.id === '__default__' ? null : pro.id)
+  );
+  if (fullBlockChecks.every((b) => Boolean(b))) {
+    return {
+      todayDateStr,
+      todayFormatted,
+      availableCount: 0,
+      nextAvailableTime: null,
+      isClosedToday: false,
+      isFullyBlockedToday: true,
+      blockedReason: fullBlockChecks[0]?.reason || undefined,
+    };
+  }
+
   // Active appointments strictly for TODAY
   const activeTodayApts = (params.todayAppointments || []).filter((a) => {
     const d = new Date(a.date_time);
@@ -490,7 +562,39 @@ export function computeTodayAvailability(params: {
   let availableCount = 0;
   let earliestMin: number | null = null;
 
-  for (const pro of prosToCheck) {
+  for (let i = 0; i < prosToCheck.length; i++) {
+    const pro = prosToCheck[i];
+    if (fullBlockChecks[i]) continue;
+    const effectiveProId = pro.id === '__default__' ? null : pro.id;
+
+    // Generate candidate slots tailored to this professional's blocks
+    const candidateSlots: number[] = [];
+    let cur = startH * 60 + startM;
+    while (cur + stepMinutes <= endTotalMinutes) {
+      const slotEnd = cur + stepMinutes;
+      if (lunchStart >= 0 && lunchEnd > lunchStart && cur < lunchEnd && slotEnd > lunchStart) {
+        cur = lunchEnd > cur ? lunchEnd : cur + stepMinutes;
+        continue;
+      }
+      const manualBlock = isTimeSlotBlocked(lunch, todayDateStr, cur, slotEnd, effectiveProId);
+      if (manualBlock) {
+        if (manualBlock.end) {
+          const [beH, beM] = manualBlock.end.split(':').map(Number);
+          const blockEndMin = !Number.isNaN(beH) && !Number.isNaN(beM) ? beH * 60 + beM : cur + stepMinutes;
+          cur = blockEndMin > cur ? blockEndMin : cur + stepMinutes;
+        } else {
+          cur += stepMinutes;
+        }
+        continue;
+      }
+      if (cur > nowTotalMin) {
+        candidateSlots.push(cur);
+      }
+      cur += stepMinutes;
+    }
+
+    if (candidateSlots.length === 0) continue;
+
     const proApts = activeTodayApts.filter((a) =>
       pro.id === '__default__' ? true : !a.staff_id || a.staff_id === pro.id
     );
