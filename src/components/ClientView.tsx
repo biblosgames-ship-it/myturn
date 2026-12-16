@@ -5,7 +5,7 @@ import { SmartTimer } from './SmartTimer';
 import { BookingFlow } from './BookingFlow';
 import { ClientUserHub } from './ClientUserHub';
 import { ChatMessageContent } from './ChatMessageContent';
-import { TimeFormat, computeTodayAvailability, formatTimeDisplay, getBusinessHoursInfo, isDateFullyBlocked, resolveAllowMultiBooking, resolveTimeFormat } from '../lib/scheduleUtils';
+import { TimeFormat, computeTodayAvailability, formatTimeDisplay, getBusinessHoursInfo, resolveAllowMultiBooking, resolveTimeFormat } from '../lib/scheduleUtils';
 import { formatServicePrice } from '../lib/priceUtils';
 import { findTitularStaffId, sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import { ACCEPTED_ORDER_FILE_ACCEPT, encodeChatFileToken, encodeChatLocationToken, uploadOrderFile } from '../lib/orderFilesUtils';
@@ -2502,7 +2502,48 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   )}
                   <span>{pro.name}</span>
                   {(() => {
-                    const isProBlockedToday = Boolean(isDateFullyBlocked(dbBusiness?.lunchBreak, getLocalDateStr(), pro.id));
+                    const pillAvail = computeTodayAvailability({
+                      schedule: dbBusiness?.schedule,
+                      lunchBreak: dbBusiness?.lunchBreak,
+                      services: dbBusiness?.services,
+                      staff: businessStaff,
+                      todayAppointments: rawQueueItems,
+                      nowDate: new Date(nowTick),
+                      staffId: pro.id,
+                    });
+                    const isNoMoreHours =
+                      !pillAvail.isFullyBlockedToday &&
+                      !pillAvail.isClosedToday &&
+                      pillAvail.availableCount === 0 &&
+                      !pillAvail.hasRemainingScheduleSlots;
+                    const isTrulyFreeNow =
+                      isProActive &&
+                      !pillAvail.isFullyBlockedToday &&
+                      !pillAvail.isClosedToday &&
+                      pillAvail.availableCount > 0 &&
+                      !pillAvail.isCurrentlyBlockedNow &&
+                      proCount === 0;
+                    const pillLabel = !isProActive
+                      ? 'No disp.'
+                      : pillAvail.isFullyBlockedToday
+                      ? 'Día libre'
+                      : pillAvail.isClosedToday
+                      ? 'Cerrado'
+                      : isNoMoreHours
+                      ? pillAvail.isCurrentlyBlockedNow
+                        ? 'Sin horas'
+                        : 'Finalizó'
+                      : pillAvail.availableCount === 0
+                      ? proCount > 0
+                        ? proCount
+                        : 'Lleno'
+                      : isTrulyFreeNow
+                      ? '● Libre'
+                      : pillAvail.isCurrentlyBlockedNow && proCount === 0
+                      ? 'Más tarde'
+                      : proCount;
+                    const isRedBadge = !isProActive || pillAvail.isFullyBlockedToday || pillAvail.isClosedToday;
+                    const isMutedBadge = isNoMoreHours || (pillAvail.availableCount === 0 && proCount === 0) || (pillAvail.isCurrentlyBlockedNow && proCount === 0);
                     return (
                       <span
                         style={{
@@ -2510,21 +2551,25 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                           fontWeight: 900,
                           padding: '0.08rem 0.4rem',
                           borderRadius: '999px',
-                          background: !isProActive || isProBlockedToday
+                          background: isRedBadge
                             ? 'rgba(239,68,68,0.16)'
-                            : proCount === 0
+                            : isTrulyFreeNow
                             ? 'rgba(16,185,129,0.18)'
+                            : isMutedBadge
+                            ? 'rgba(245,158,11,0.14)'
                             : 'rgba(255,255,255,0.08)',
-                          color: !isProActive || isProBlockedToday
+                          color: isRedBadge
                             ? '#f87171'
-                            : proCount === 0
+                            : isTrulyFreeNow
                             ? '#34d399'
+                            : isMutedBadge
+                            ? '#fbbf24'
                             : isSelected
                             ? 'var(--primary)'
                             : 'var(--text-muted)'
                         }}
                       >
-                        {!isProActive ? 'No disp.' : isProBlockedToday ? 'Día libre' : proCount === 0 ? '● Libre' : proCount}
+                        {pillLabel}
                       </span>
                     );
                   })()}
@@ -2554,17 +2599,28 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                       nowDate: new Date(nowTick),
                       staffId: pro.id,
                     });
+                    const hasSlotsToday = proAvail.availableCount > 0;
+                    const isNoMoreHoursToday =
+                      !proAvail.isFullyBlockedToday &&
+                      !proAvail.isClosedToday &&
+                      !hasSlotsToday &&
+                      !proAvail.hasRemainingScheduleSlots;
+                    const isTrulyFreeNow =
+                      isProActive &&
+                      hasSlotsToday &&
+                      !proAvail.isCurrentlyBlockedNow &&
+                      proItems.length === 0;
                     return (
                       <div
                         key={pro.id}
                         style={{
                           borderRadius: '16px',
-                          background: !isProActive ? 'rgba(239,68,68,0.03)' : 'rgba(255,255,255,0.02)',
-                          border: !isProActive
+                          background: !isProActive || proAvail.isFullyBlockedToday ? 'rgba(239,68,68,0.03)' : 'rgba(255,255,255,0.02)',
+                          border: !isProActive || proAvail.isFullyBlockedToday
                             ? '1px dashed rgba(239,68,68,0.35)'
                             : isAttendingNow
                             ? '1px solid rgba(245,158,11,0.38)'
-                            : proItems.length === 0
+                            : isTrulyFreeNow
                             ? '1px solid rgba(16,185,129,0.38)'
                             : '1px solid var(--border)',
                           opacity: isProActive ? 1 : 0.7,
@@ -2625,15 +2681,19 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                               padding: '0.18rem 0.55rem',
                               borderRadius: '999px',
                               whiteSpace: 'nowrap',
-                              background: !isProActive || proAvail.isFullyBlockedToday
+                              background: !isProActive || proAvail.isFullyBlockedToday || proAvail.isClosedToday
                                 ? 'rgba(239,68,68,0.14)'
-                                : proAvail.availableCount > 0
+                                : hasSlotsToday
                                 ? 'rgba(16,185,129,0.18)'
+                                : isNoMoreHoursToday
+                                ? 'rgba(255,255,255,0.08)'
                                 : 'rgba(245,158,11,0.16)',
-                              color: !isProActive || proAvail.isFullyBlockedToday
+                              color: !isProActive || proAvail.isFullyBlockedToday || proAvail.isClosedToday
                                 ? '#f87171'
-                                : proAvail.availableCount > 0
+                                : hasSlotsToday
                                 ? '#34d399'
+                                : isNoMoreHoursToday
+                                ? 'var(--text-muted)'
                                 : 'var(--primary)'
                             }}
                           >
@@ -2641,8 +2701,14 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                               ? '⛔ No disponible'
                               : proAvail.isFullyBlockedToday
                               ? '📅 Día libre hoy'
-                              : proAvail.availableCount > 0
+                              : proAvail.isClosedToday
+                              ? 'Cerrado hoy'
+                              : hasSlotsToday
                               ? `● ${proAvail.availableCount} disp. hoy`
+                              : isNoMoreHoursToday
+                              ? proAvail.isCurrentlyBlockedNow
+                                ? '🔒 Sin horario hoy'
+                                : '🕒 Horario finalizado'
                               : isAttendingNow
                               ? 'Sin cupos hoy'
                               : 'Lleno hoy'}
@@ -2651,11 +2717,34 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
                         {proItems.length === 0 ? (
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', padding: '0.25rem 0.2rem' }}>
-                            <span style={{ fontSize: '0.75rem', color: !isProActive || proAvail.isFullyBlockedToday ? '#f87171' : '#34d399', fontWeight: 700 }}>
+                            <span
+                              style={{
+                                fontSize: '0.75rem',
+                                color:
+                                  !isProActive || proAvail.isFullyBlockedToday
+                                    ? '#f87171'
+                                    : isTrulyFreeNow
+                                    ? '#34d399'
+                                    : hasSlotsToday
+                                    ? '#fbbf24'
+                                    : 'var(--text-muted)',
+                                fontWeight: 700,
+                              }}
+                            >
                               {!isProActive
                                 ? 'No disponible en este momento.'
                                 : proAvail.isFullyBlockedToday
                                 ? `Hoy tiene el día libre${proAvail.blockedReason ? ` (${proAvail.blockedReason})` : ''}. Puedes agendar para otro día.`
+                                : proAvail.isClosedToday
+                                ? 'Cerrado hoy. Puedes agendar para otro día.'
+                                : isNoMoreHoursToday
+                                ? proAvail.isCurrentlyBlockedNow
+                                  ? `No labora el resto de hoy${proAvail.blockedReason ? ` (${proAvail.blockedReason})` : ''}. Puedes agendar para otro día.`
+                                  : 'Su horario de hoy ya finalizó. Puedes agendar para otro día.'
+                                : !hasSlotsToday
+                                ? 'Sin espacios disponibles para hoy. Puedes agendar para otro día.'
+                                : proAvail.isCurrentlyBlockedNow
+                                ? `Disponible más tarde hoy${proAvail.nextAvailableTime ? ` (desde ${formatTimeDisplay(proAvail.nextAvailableTime, business?.timeFormat || '12h')})` : ''}.`
                                 : 'Disponible y libre ahora — sin clientes en espera.'}
                             </span>
                             {isProActive && business.bookingMode !== 'manual' && (
@@ -2665,16 +2754,16 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                                 style={{
                                   padding: '0.32rem 0.7rem',
                                   borderRadius: '999px',
-                                  border: '1px solid rgba(16,185,129,0.45)',
-                                  background: 'rgba(16,185,129,0.14)',
-                                  color: '#34d399',
+                                  border: hasSlotsToday ? '1px solid rgba(16,185,129,0.45)' : '1px solid var(--border)',
+                                  background: hasSlotsToday ? 'rgba(16,185,129,0.14)' : 'rgba(255,255,255,0.05)',
+                                  color: hasSlotsToday ? '#34d399' : 'var(--text)',
                                   fontSize: '0.7rem',
                                   fontWeight: 800,
                                   cursor: 'pointer',
                                   whiteSpace: 'nowrap',
                                 }}
                               >
-                                Agendar ahora →
+                                {hasSlotsToday ? 'Agendar ahora →' : 'Agendar otro día →'}
                               </button>
                             )}
                           </div>
@@ -2738,14 +2827,33 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                   ? businessStaff[0]
                   : null;
               const isFocusActive = focusPro ? focusPro.isActive !== false : true;
+              const focusHasSlotsToday = todayAvailability.availableCount > 0;
+              const focusNoMoreHours =
+                !todayAvailability.isFullyBlockedToday &&
+                !todayAvailability.isClosedToday &&
+                !focusHasSlotsToday &&
+                !todayAvailability.hasRemainingScheduleSlots;
+              const focusIsTrulyFreeNow =
+                isFocusActive &&
+                focusHasSlotsToday &&
+                !todayAvailability.isCurrentlyBlockedNow;
+              const isFocusRed = !isFocusActive || todayAvailability.isFullyBlockedToday || todayAvailability.isClosedToday;
               return (
                 <div
                   style={{
                     textAlign: 'center',
                     padding: '1.5rem 1.25rem',
                     borderRadius: '16px',
-                    border: isFocusActive ? '1px solid rgba(16,185,129,0.3)' : '1px dashed rgba(239,68,68,0.35)',
-                    background: isFocusActive ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.04)',
+                    border: focusIsTrulyFreeNow
+                      ? '1px solid rgba(16,185,129,0.3)'
+                      : isFocusRed
+                      ? '1px dashed rgba(239,68,68,0.35)'
+                      : '1px solid var(--border)',
+                    background: focusIsTrulyFreeNow
+                      ? 'rgba(16,185,129,0.06)'
+                      : isFocusRed
+                      ? 'rgba(239,68,68,0.04)'
+                      : 'rgba(255,255,255,0.02)',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
@@ -2758,27 +2866,61 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
                       fontWeight: 900,
                       padding: '0.22rem 0.7rem',
                       borderRadius: '999px',
-                      background: isFocusActive ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.16)',
-                      color: isFocusActive ? '#34d399' : '#f87171',
+                      background: isFocusRed
+                        ? 'rgba(239,68,68,0.16)'
+                        : focusIsTrulyFreeNow
+                        ? 'rgba(16,185,129,0.18)'
+                        : 'rgba(245,158,11,0.16)',
+                      color: isFocusRed
+                        ? '#f87171'
+                        : focusIsTrulyFreeNow
+                        ? '#34d399'
+                        : '#fbbf24',
                     }}
                   >
-                    {isFocusActive ? '● Libre ahora' : '⛔ No disponible'}
+                    {!isFocusActive
+                      ? '⛔ No disponible'
+                      : todayAvailability.isFullyBlockedToday
+                      ? '📅 Día libre hoy'
+                      : todayAvailability.isClosedToday
+                      ? 'Cerrado hoy'
+                      : focusNoMoreHours
+                      ? todayAvailability.isCurrentlyBlockedNow
+                        ? '🔒 Sin horario hoy'
+                        : '🕒 Horario finalizado'
+                      : !focusHasSlotsToday
+                      ? 'Sin cupos hoy'
+                      : todayAvailability.isCurrentlyBlockedNow
+                      ? '🔒 Disponible más tarde'
+                      : '● Libre ahora'}
                   </span>
                   <div style={{ fontSize: '0.86rem', color: 'var(--text)', fontWeight: 700 }}>
-                    {focusPro
-                      ? isFocusActive
-                        ? `${focusPro.name} está libre y disponible en este momento.`
-                        : `${focusPro.name} no está disponible en este momento.`
+                    {!isFocusActive
+                      ? `${focusPro ? focusPro.name : 'Este profesional'} no está disponible en este momento.`
+                      : todayAvailability.isFullyBlockedToday
+                      ? `${focusPro ? `${focusPro.name} tiene` : 'Hoy tienen'} el día libre${todayAvailability.blockedReason ? ` (${todayAvailability.blockedReason})` : ''}.`
+                      : todayAvailability.isClosedToday
+                      ? 'El horario está cerrado por hoy. Puedes agendar para otro día.'
+                      : focusNoMoreHours
+                      ? todayAvailability.isCurrentlyBlockedNow
+                        ? `${focusPro ? `${focusPro.name} no labora` : 'No hay atención'} el resto de hoy${todayAvailability.blockedReason ? ` (${todayAvailability.blockedReason})` : ''}.`
+                        : `${focusPro ? `El horario de hoy de ${focusPro.name}` : 'El horario de hoy'} ya finalizó.`
+                      : !focusHasSlotsToday
+                      ? 'No quedan cupos disponibles para hoy.'
+                      : todayAvailability.isCurrentlyBlockedNow
+                      ? `Disponible más tarde hoy${todayAvailability.nextAvailableTime ? ` (desde ${formatTimeDisplay(todayAvailability.nextAvailableTime, business?.timeFormat || '12h')})` : ''}.`
+                      : focusPro
+                      ? `${focusPro.name} está libre y disponible en este momento.`
                       : 'Sin fila de espera — disponible ahora.'}
                   </div>
                   {isFocusActive && business.bookingMode !== 'manual' && (
                     <button
                       type="button"
                       onClick={() => setShowBooking(true)}
-                      className="btn btn-primary"
+                      className={focusHasSlotsToday ? 'btn btn-primary' : 'btn btn-outline'}
                       style={{ marginTop: '0.25rem', padding: '0.5rem 1.1rem', fontSize: '0.8rem', fontWeight: 800 }}
                     >
-                      Agendar ahora
+                      {focusHasSlotsToday ? 'Agendar ahora' : 'Agendar otro día →'}
                     </button>
                   )}
                 </div>

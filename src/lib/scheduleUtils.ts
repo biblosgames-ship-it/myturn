@@ -397,6 +397,8 @@ export interface TodayAvailabilityResult {
   nextAvailableTime: string | null;
   isClosedToday: boolean;
   isFullyBlockedToday: boolean;
+  hasRemainingScheduleSlots?: boolean;
+  isCurrentlyBlockedNow?: boolean;
   blockedReason?: string;
 }
 
@@ -433,6 +435,8 @@ export function computeTodayAvailability(params: {
       nextAvailableTime: null,
       isClosedToday: false,
       isFullyBlockedToday: true,
+      hasRemainingScheduleSlots: false,
+      isCurrentlyBlockedNow: true,
       blockedReason: fullBlock.reason || undefined,
     };
   }
@@ -446,6 +450,8 @@ export function computeTodayAvailability(params: {
       nextAvailableTime: null,
       isClosedToday: false,
       isFullyBlockedToday: false,
+      hasRemainingScheduleSlots: false,
+      isCurrentlyBlockedNow: false,
     };
   }
 
@@ -461,6 +467,8 @@ export function computeTodayAvailability(params: {
       nextAvailableTime: null,
       isClosedToday: true,
       isFullyBlockedToday: false,
+      hasRemainingScheduleSlots: false,
+      isCurrentlyBlockedNow: false,
     };
   }
 
@@ -545,6 +553,8 @@ export function computeTodayAvailability(params: {
       nextAvailableTime: null,
       isClosedToday: false,
       isFullyBlockedToday: true,
+      hasRemainingScheduleSlots: false,
+      isCurrentlyBlockedNow: true,
       blockedReason: fullBlockChecks[0]?.reason || undefined,
     };
   }
@@ -561,11 +571,27 @@ export function computeTodayAvailability(params: {
 
   let availableCount = 0;
   let earliestMin: number | null = null;
+  let totalCandidateSlots = 0;
+  let currentlyBlockedCount = 0;
+  let activeNowBlockReason: string | undefined = undefined;
 
   for (let i = 0; i < prosToCheck.length; i++) {
     const pro = prosToCheck[i];
-    if (fullBlockChecks[i]) continue;
+    if (fullBlockChecks[i]) {
+      currentlyBlockedCount += 1;
+      if (!activeNowBlockReason && fullBlockChecks[i]?.reason) {
+        activeNowBlockReason = fullBlockChecks[i]?.reason;
+      }
+      continue;
+    }
     const effectiveProId = pro.id === '__default__' ? null : pro.id;
+    const nowBlock = isTimeSlotBlocked(lunch, todayDateStr, nowTotalMin, nowTotalMin + stepMinutes, effectiveProId);
+    if (nowBlock) {
+      currentlyBlockedCount += 1;
+      if (!activeNowBlockReason && nowBlock.reason) {
+        activeNowBlockReason = nowBlock.reason;
+      }
+    }
 
     // Generate candidate slots tailored to this professional's blocks
     const candidateSlots: number[] = [];
@@ -593,6 +619,7 @@ export function computeTodayAvailability(params: {
       cur += stepMinutes;
     }
 
+    totalCandidateSlots += candidateSlots.length;
     if (candidateSlots.length === 0) continue;
 
     const proApts = activeTodayApts.filter((a) =>
@@ -619,6 +646,7 @@ export function computeTodayAvailability(params: {
     earliestMin !== null
       ? `${String(Math.floor(earliestMin / 60)).padStart(2, '0')}:${String(earliestMin % 60).padStart(2, '0')}`
       : null;
+  const isCurrentlyBlockedNow = currentlyBlockedCount === prosToCheck.length;
 
   return {
     todayDateStr,
@@ -627,5 +655,8 @@ export function computeTodayAvailability(params: {
     nextAvailableTime,
     isClosedToday: false,
     isFullyBlockedToday: false,
+    hasRemainingScheduleSlots: totalCandidateSlots > 0,
+    isCurrentlyBlockedNow,
+    blockedReason: availableCount === 0 && isCurrentlyBlockedNow ? activeNowBlockReason : undefined,
   };
 }

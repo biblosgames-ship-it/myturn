@@ -7,6 +7,7 @@ import { subscribeDeviceToPush } from '../lib/pushNotifications';
 import { parseCoordsFromMapUrl } from '../lib/geoUtils';
 import {
   TimeFormat,
+  computeTodayAvailability,
   formatTimeDisplay,
   getBlockedSlotsForDate,
   isDateFullyBlocked,
@@ -73,6 +74,7 @@ export const BookingFlow: React.FC<{
   const [timePreference, setTimePreference] = useState<'exact' | 'flexible'>('flexible');
   const [clientName, setClientName] = useState('');
   const [dayAppointments, setDayAppointments] = useState<any[]>([]);
+  const [todayActiveAppointments, setTodayActiveAppointments] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [businessSchedule, setBusinessSchedule] = useState<any[]>([]);
@@ -328,6 +330,10 @@ export const BookingFlow: React.FC<{
           .gte('date_time', startOfTodayLocal.toISOString())
           .lte('date_time', endOfTodayLocal.toISOString())
       ]);
+
+      if (todayActiveApts) {
+        setTodayActiveAppointments(todayActiveApts);
+      }
 
       if (stData) {
         const liveQueueByPro: Record<string, { attending: boolean; count: number }> = {};
@@ -1001,13 +1007,24 @@ export const BookingFlow: React.FC<{
              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {dbStaff.map((p: any) => {
                 const isInactive = p.isActive === false;
-                const todayKey = getTodayStr();
-                const nowObj = new Date();
-                const nowMin = nowObj.getHours() * 60 + nowObj.getMinutes();
-                const isFullyBlockedToday = !isInactive && Boolean(isDateFullyBlocked(lunchBreak, todayKey, p.id));
-                const isCurrentlyBlocked =
-                  !isInactive && !isFullyBlockedToday && Boolean(isTimeSlotBlocked(lunchBreak, todayKey, nowMin, nowMin + 15, p.id));
-                const isFreeNow = !isInactive && !isFullyBlockedToday && !isCurrentlyBlocked && Boolean(p.isFreeNow);
+                const proAvail = !isInactive
+                  ? computeTodayAvailability({
+                      schedule: businessSchedule,
+                      lunchBreak,
+                      services: dbServices,
+                      staff: dbStaff,
+                      todayAppointments: todayActiveAppointments,
+                      staffId: p.id,
+                    })
+                  : null;
+                const isFullyBlockedToday = Boolean(proAvail?.isFullyBlockedToday);
+                const isClosedToday = Boolean(proAvail?.isClosedToday);
+                const hasSlotsToday = Boolean(proAvail && proAvail.availableCount > 0);
+                const isNoMoreHoursToday = Boolean(
+                  proAvail && !isFullyBlockedToday && !isClosedToday && !hasSlotsToday && !proAvail.hasRemainingScheduleSlots
+                );
+                const isCurrentlyBlocked = Boolean(proAvail?.isCurrentlyBlockedNow);
+                const isFreeNow = !isInactive && hasSlotsToday && !isCurrentlyBlocked && Boolean(p.isFreeNow);
                 return (
                 <div 
                   key={p.id} 
@@ -1076,15 +1093,19 @@ export const BookingFlow: React.FC<{
                       borderRadius: '999px',
                       whiteSpace: 'nowrap',
                       flexShrink: 0,
-                      background: isInactive || isFullyBlockedToday
+                      background: isInactive || isFullyBlockedToday || isClosedToday
                         ? 'rgba(239,68,68,0.16)'
                         : isFreeNow
                         ? 'rgba(16,185,129,0.18)'
+                        : isNoMoreHoursToday
+                        ? 'rgba(255,255,255,0.08)'
                         : 'rgba(245,158,11,0.15)',
-                      color: isInactive || isFullyBlockedToday
+                      color: isInactive || isFullyBlockedToday || isClosedToday
                         ? '#f87171'
                         : isFreeNow
                         ? '#34d399'
+                        : isNoMoreHoursToday
+                        ? 'var(--text-muted)'
                         : 'var(--primary)'
                     }}
                   >
@@ -1092,8 +1113,16 @@ export const BookingFlow: React.FC<{
                       ? '⛔ No disponible'
                       : isFullyBlockedToday
                       ? '📅 No labora hoy'
+                      : isClosedToday
+                      ? 'Cerrado hoy'
+                      : isNoMoreHoursToday
+                      ? isCurrentlyBlocked
+                        ? '🔒 Sin horario hoy'
+                        : '🕒 Finalizó hoy'
+                      : !hasSlotsToday
+                      ? 'Lleno hoy'
                       : isCurrentlyBlocked
-                      ? '🔒 Horario limitado hoy'
+                      ? '🔒 Disponible más tarde'
                       : isFreeNow
                       ? '● Libre ahora'
                       : p.isAttendingNow
@@ -1306,6 +1335,16 @@ export const BookingFlow: React.FC<{
                 ) : (() => {
                   const morningSlots = timeSlots.filter((t: string) => Number(t.split(':')[0]) < 12);
                   const afternoonSlots = timeSlots.filter((t: string) => Number(t.split(':')[0]) >= 12);
+                  const allTodaySlotsPassed =
+                    selectedDate === getTodayStr() &&
+                    timeSlots.length > 0 &&
+                    timeSlots.every((t: string) => {
+                      const [h, m] = t.split(':').map(Number);
+                      const now = new Date();
+                      const slotDt = new Date();
+                      slotDt.setHours(h, m, 0, 0);
+                      return slotDt < now;
+                    });
 
                   const renderSlotButton = (t: string, period: 'AM' | 'PM') => {
                     const [slotH, slotM] = t.split(':').map(Number);
@@ -1438,6 +1477,26 @@ export const BookingFlow: React.FC<{
 
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                      {allTodaySlotsPassed && (
+                        <div style={{
+                          padding: '0.75rem 0.9rem',
+                          borderRadius: '12px',
+                          background: 'rgba(245,158,11,0.09)',
+                          border: '1px solid rgba(245,158,11,0.35)',
+                          color: '#fde68a',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          lineHeight: 1.4,
+                        }}>
+                          <Clock size={16} color="var(--primary)" style={{ flexShrink: 0 }} />
+                          <span>
+                            Ya no quedan horarios disponibles para hoy{selectedPro?.name ? ` con ${selectedPro.name}` : ''}. Selecciona <strong>mañana</strong> u otra fecha arriba para agendar.
+                          </span>
+                        </div>
+                      )}
                       {morningSlots.length > 0 && (
                         <div style={{
                           padding: '0.8rem',
