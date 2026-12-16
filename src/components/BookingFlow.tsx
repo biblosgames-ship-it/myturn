@@ -1200,7 +1200,7 @@ export const BookingFlow: React.FC<{
                     }}>
                       <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--primary)' }} />
                       <span>
-                        <strong>Horario restringido hoy:</strong> bloqueado{' '}
+                        <strong>{selectedDate === getTodayStr() ? 'Horario restringido hoy:' : 'Horario restringido en esta fecha:'}</strong> bloqueado{' '}
                         {partialBlocks
                           .map((b) => `de ${formatSlotTime(b.start)} a ${formatSlotTime(b.end)}${b.reason ? ` (${b.reason})` : ''}`)
                           .join(' · ')}

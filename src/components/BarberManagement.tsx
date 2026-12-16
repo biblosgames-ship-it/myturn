@@ -2548,10 +2548,10 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
             >
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 850, fontSize: '0.92rem', color: '#fca5a5', textTransform: 'uppercase' }}>
-                  <Lock size={16} color="#f87171" /> Bloquear Horarios / Tardes / Días Puntuales
+                  <Lock size={16} color="#f87171" /> Bloquear Días Feriados, Medio Día o Rango de Horas
                 </div>
                 <p style={{ fontSize: '0.76rem', color: 'var(--text-muted)', margin: '0.25rem 0 0', lineHeight: 1.4 }}>
-                  Impide que los clientes agenden citas en una tarde, mañana, rango de horas o día completo específico, sin modificar tu horario oficial de la semana.
+                  Ideal para feriados, remodelaciones, medio día libre o rangos específicos. Impide que los clientes agenden citas en esa fecha u horario sin modificar tu horario oficial de la semana.
                 </p>
               </div>
 
@@ -2620,10 +2620,10 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
               {/* Block Type Presets */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '0.45rem' }}>
                 {[
-                  { id: 'afternoon' as const, label: '🌆 Toda la tarde', sub: '12:00 PM en adelante' },
-                  { id: 'morning' as const, label: '☀️ Toda la mañana', sub: 'Hasta 12:00 PM' },
+                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Feriado / cerrado todo el día' },
+                  { id: 'morning' as const, label: '☀️ Medio día (Mañana)', sub: 'Hasta 12:00 PM' },
+                  { id: 'afternoon' as const, label: '🌆 Medio día (Tarde)', sub: 'Desde 12:00 PM' },
                   { id: 'range' as const, label: '🕒 Rango de horas', sub: 'Elegir inicio y fin' },
-                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Sin citas todo el día' },
                 ].map((opt) => {
                   const active = blockDraft.mode === opt.id;
                   return (
@@ -2679,7 +2679,7 @@ export const BarberManagement: React.FC<{ tenantId: string }> = ({ tenantId }) =
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
                 <input
                   type="text"
-                  placeholder="Motivo opcional (Ej: Diligencia personal, Evento, Feriado...)"
+                  placeholder="Motivo opcional (Ej: Día feriado, Remodelación, Diligencia...)"
                   value={blockDraft.reason}
                   onChange={(e) => setBlockDraft({ ...blockDraft, reason: e.target.value })}
                   style={{

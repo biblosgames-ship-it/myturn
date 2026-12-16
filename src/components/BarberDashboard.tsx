@@ -17,7 +17,7 @@ import { PricingPlans } from './PricingPlans';
 import { BankAccountsSharePanel } from './BankAccountsSharePanel';
 import { ChatMessageContent } from './ChatMessageContent';
 import { TimeInputPicker } from './TimeInputPicker';
-import { TimeFormat, formatTimeDisplay, isDateFullyBlocked, isTimeSlotBlocked, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
+import { BlockedTimeSlot, TimeFormat, formatTimeDisplay, getBlockedSlotsForDate, isDateFullyBlocked, isTimeSlotBlocked, resolveBlockedSlots, resolveTimeFormat, splitHoursRange } from '../lib/scheduleUtils';
 import { BankAccount, resolveBankAccounts } from '../lib/bankAccountsUtils';
 import { sortStaffTitularFirst } from '../lib/staffOrderUtils';
 import {
@@ -90,10 +90,33 @@ const AgendaCalendarView: React.FC<{
   onWhatsAppAlert?: (apt: Appointment) => void, 
   initialTargetDate?: string | null,
   onScheduleNew?: (date?: string) => void,
-  timeFormat?: TimeFormat
-}> = ({ appointments, staff, onRemove, onEdit, onWhatsAppAlert, initialTargetDate, onScheduleNew, timeFormat = '12h' }) => {
+  timeFormat?: TimeFormat,
+  lunchBreak?: any,
+  canManageBlocks?: boolean,
+  onAddBlockedSlot?: (slot: BlockedTimeSlot) => Promise<void>,
+  onRemoveBlockedSlot?: (blockId: string) => Promise<void>
+}> = ({
+  appointments,
+  staff,
+  onRemove,
+  onEdit,
+  onWhatsAppAlert,
+  initialTargetDate,
+  onScheduleNew,
+  timeFormat = '12h',
+  lunchBreak,
+  canManageBlocks = false,
+  onAddBlockedSlot,
+  onRemoveBlockedSlot
+}) => {
   const [currentMonth, setCurrentMonth] = useState(initialTargetDate ? new Date(initialTargetDate + 'T00:00:00') : new Date());
   const [selectedDay, setSelectedDay] = useState<string | null>(initialTargetDate || getTodayStr());
+  const [showBlockForm, setShowBlockForm] = useState(false);
+  const [blockMode, setBlockMode] = useState<'all_day' | 'morning' | 'afternoon' | 'range'>('all_day');
+  const [blockStart, setBlockStart] = useState('12:00');
+  const [blockEnd, setBlockEnd] = useState('18:00');
+  const [blockReason, setBlockReason] = useState('');
+  const [isSavingBlock, setIsSavingBlock] = useState(false);
 
   // Si cambia la fecha desde el exterior, actualizamos
   useEffect(() => {
@@ -123,6 +146,34 @@ const AgendaCalendarView: React.FC<{
   };
 
   const selectedAppointments = selectedDay ? appointments.filter(a => a.date === selectedDay && a.status !== 'cancelled' && a.status !== 'finished').sort((a,b) => a.time.localeCompare(b.time)) : [];
+  const selectedDayBlocks = selectedDay ? getBlockedSlotsForDate(lunchBreak, selectedDay) : [];
+
+  const handleSaveDayBlock = async () => {
+    if (!selectedDay || !onAddBlockedSlot) return;
+    const isAllDay = blockMode === 'all_day';
+    const startVal = blockMode === 'afternoon' ? '12:00' : blockMode === 'morning' ? '00:00' : blockStart;
+    const endVal = blockMode === 'afternoon' ? '23:59' : blockMode === 'morning' ? '12:00' : blockEnd;
+    if (!isAllDay && startVal >= endVal) {
+      alert('La hora "Hasta" debe ser mayor que la hora "Desde".');
+      return;
+    }
+    const newSlot: BlockedTimeSlot = {
+      id: `blk-${Date.now()}`,
+      date: selectedDay,
+      allDay: isAllDay,
+      start: isAllDay ? undefined : startVal,
+      end: isAllDay ? undefined : endVal,
+      reason: blockReason.trim(),
+    };
+    setIsSavingBlock(true);
+    try {
+      await onAddBlockedSlot(newSlot);
+      setBlockReason('');
+      setShowBlockForm(false);
+    } finally {
+      setIsSavingBlock(false);
+    }
+  };
 
   return (
     <div className="animate-fade-in" style={{ paddingBottom: '2rem' }}>
@@ -131,7 +182,7 @@ const AgendaCalendarView: React.FC<{
           <Calendar size={24} color="var(--success)" />
           <div>
             <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--success)' }}>Agenda a Largo Plazo</h3>
-            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text)' }}>Visualiza, programa e inspecciona todas las citas programadas a futuro.</p>
+            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text)' }}>Visualiza, programa citas futuras o bloquea días feriados, medio día y rangos de horas.</p>
           </div>
         </div>
         {onScheduleNew && (
@@ -160,16 +211,33 @@ const AgendaCalendarView: React.FC<{
             const apts = getAppointmentsForDay(d);
             const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             const isSelected = selectedDay === dStr;
+            const dayBlocks = getBlockedSlotsForDate(lunchBreak, dStr);
+            const isFullBlocked = dayBlocks.some((b) => b.allDay);
+            const hasPartialBlock = !isFullBlocked && dayBlocks.length > 0;
             return (
               <div 
                 key={d} 
-                onClick={() => setSelectedDay(dStr)}
+                onClick={() => { setSelectedDay(dStr); setShowBlockForm(false); }}
                 style={{
                   padding: '0.75rem 0.25rem',
                   borderRadius: 'var(--radius-md)',
-                  background: isSelected ? 'var(--primary)' : apts.length > 0 ? 'rgba(245,158,11,0.1)' : 'var(--background)',
-                  border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border)',
-                  color: isSelected ? 'black' : 'var(--text)',
+                  background: isSelected
+                    ? 'var(--primary)'
+                    : isFullBlocked
+                    ? 'rgba(239,68,68,0.14)'
+                    : hasPartialBlock
+                    ? 'rgba(239,68,68,0.06)'
+                    : apts.length > 0
+                    ? 'rgba(245,158,11,0.1)'
+                    : 'var(--background)',
+                  border: isSelected
+                    ? '1px solid var(--primary)'
+                    : isFullBlocked
+                    ? '1px solid rgba(239,68,68,0.55)'
+                    : hasPartialBlock
+                    ? '1px solid rgba(239,68,68,0.32)'
+                    : '1px solid var(--border)',
+                  color: isSelected ? 'black' : isFullBlocked ? '#fca5a5' : 'var(--text)',
                   cursor: 'pointer',
                   fontWeight: isSelected ? 900 : 600,
                   transition: 'all 0.2s',
@@ -177,10 +245,32 @@ const AgendaCalendarView: React.FC<{
                 }}
               >
                 <div style={{ fontSize: '1.125rem' }}>{d}</div>
+                {isFullBlocked && (
+                  <div style={{
+                    fontSize: '0.52rem',
+                    marginTop: '0.18rem',
+                    color: isSelected ? '#7f1d1d' : '#f87171',
+                    fontWeight: 900,
+                    textTransform: 'uppercase'
+                  }}>
+                    ⛔ BLOQ.
+                  </div>
+                )}
+                {hasPartialBlock && (
+                  <div style={{
+                    fontSize: '0.52rem',
+                    marginTop: '0.18rem',
+                    color: isSelected ? '#7f1d1d' : '#fca5a5',
+                    fontWeight: 900,
+                    textTransform: 'uppercase'
+                  }}>
+                    🔒 PARCIAL
+                  </div>
+                )}
                 {apts.length > 0 && (
                   <div style={{ 
                     fontSize: '0.55rem', 
-                    marginTop: '0.2rem', 
+                    marginTop: '0.15rem', 
                     color: isSelected ? 'black' : 'var(--primary)', 
                     fontWeight: 900,
                     textTransform: 'uppercase'
@@ -196,20 +286,220 @@ const AgendaCalendarView: React.FC<{
 
       {selectedDay && (
         <div className="card" style={{ padding: '1.5rem', background: 'var(--surface)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h4 style={{ margin: 0, fontWeight: 900 }}>
               Listado del {new Date(`${selectedDay}T00:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })}
             </h4>
-            {onScheduleNew && (
-              <button 
-                onClick={() => onScheduleNew(selectedDay)}
-                className="btn btn-primary"
-                style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}
-              >
-                <Plus size={14} /> Agendar en este día
-              </button>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {canManageBlocks && onAddBlockedSlot && (
+                <button
+                  type="button"
+                  onClick={() => setShowBlockForm((v) => !v)}
+                  className="btn btn-outline"
+                  style={{
+                    padding: '0.4rem 0.85rem',
+                    fontSize: '0.8rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    fontWeight: 800,
+                    borderColor: showBlockForm ? '#ef4444' : 'rgba(239,68,68,0.45)',
+                    background: showBlockForm ? 'rgba(239,68,68,0.18)' : 'rgba(239,68,68,0.08)',
+                    color: '#fca5a5',
+                  }}
+                >
+                  <Lock size={14} /> {showBlockForm ? 'Cerrar bloqueo' : 'Bloquear día / horario'}
+                </button>
+              )}
+              {onScheduleNew && (
+                <button 
+                  onClick={() => onScheduleNew(selectedDay)}
+                  className="btn btn-primary"
+                  style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800 }}
+                >
+                  <Plus size={14} /> Agendar en este día
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* Active Blocks Banner for Selected Day */}
+          {selectedDayBlocks.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '1rem' }}>
+              {selectedDayBlocks.map((blk) => {
+                const rangeLabel = blk.allDay
+                  ? '⛔ Día completo bloqueado (sin citas)'
+                  : `🔒 Bloqueado de ${formatTimeDisplay(blk.start || '12:00', timeFormat)} a ${formatTimeDisplay(blk.end || '23:59', timeFormat)}`;
+                return (
+                  <div
+                    key={blk.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: '10px',
+                      background: 'rgba(239,68,68,0.1)',
+                      border: '1px solid rgba(239,68,68,0.38)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#fecaca' }}>{rangeLabel}</div>
+                      {blk.reason && (
+                        <div style={{ fontSize: '0.74rem', color: '#fca5a5', marginTop: '0.1rem' }}>
+                          Motivo: {blk.reason}
+                        </div>
+                      )}
+                    </div>
+                    {canManageBlocks && onRemoveBlockedSlot && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveBlockedSlot(blk.id)}
+                        style={{
+                          padding: '0.35rem 0.65rem',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(239,68,68,0.45)',
+                          background: 'rgba(239,68,68,0.15)',
+                          color: '#fecaca',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.3rem',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Trash2 size={13} /> Quitar
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Inline Block Configuration Panel for Selected Day */}
+          {showBlockForm && canManageBlocks && onAddBlockedSlot && (
+            <div
+              className="animate-fade-in"
+              style={{
+                marginBottom: '1.25rem',
+                padding: '1rem',
+                borderRadius: 'var(--radius-md)',
+                background: 'rgba(239,68,68,0.05)',
+                border: '1px solid rgba(239,68,68,0.35)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.85rem',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.86rem', fontWeight: 900, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <Lock size={15} color="#f87171" /> Configurar bloqueo para este día
+                </div>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                  Ideal para feriados, remodelación, medio día libre o diligencias. Los clientes no podrán agendar en el horario bloqueado.
+                </p>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '0.45rem' }}>
+                {[
+                  { id: 'all_day' as const, label: '⛔ Día completo', sub: 'Cerrado todo el día' },
+                  { id: 'morning' as const, label: '☀️ Medio día (Mañana)', sub: 'Hasta 12:00 PM' },
+                  { id: 'afternoon' as const, label: '🌆 Medio día (Tarde)', sub: 'Desde 12:00 PM' },
+                  { id: 'range' as const, label: '🕒 Rango de horas', sub: 'Elegir inicio y fin' },
+                ].map((opt) => {
+                  const active = blockMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setBlockMode(opt.id);
+                        if (opt.id === 'morning') { setBlockStart('00:00'); setBlockEnd('12:00'); }
+                        if (opt.id === 'afternoon') { setBlockStart('12:00'); setBlockEnd('23:59'); }
+                      }}
+                      style={{
+                        padding: '0.55rem 0.65rem',
+                        borderRadius: '10px',
+                        border: active ? '1.5px solid #f87171' : '1px solid var(--border)',
+                        background: active ? 'rgba(239,68,68,0.16)' : 'var(--background)',
+                        color: active ? '#fecaca' : 'var(--text)',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.76rem', fontWeight: 800 }}>{opt.label}</div>
+                      <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>{opt.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {blockMode === 'range' && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.75rem' }}>
+                  <div>
+                    <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>DESDE</label>
+                    <TimeInputPicker format={timeFormat} value={blockStart} onChange={setBlockStart} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem', fontWeight: 700 }}>HASTA</label>
+                    <TimeInputPicker format={timeFormat} value={blockEnd} onChange={setBlockEnd} />
+                  </div>
+                </div>
+              )}
+
+              {selectedAppointments.length > 0 && (
+                <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.32)', borderRadius: '8px', padding: '0.55rem 0.7rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <AlertCircle size={14} color="var(--primary)" style={{ flexShrink: 0 }} />
+                  <span>
+                    Hay <strong>{selectedAppointments.length}</strong> cita(s) ya agendada(s) este día. Las nuevas reservas quedarán bloqueadas; si deseas, avisa a tus clientes por WhatsApp abajo.
+                  </span>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  placeholder="Motivo opcional (Ej: Día feriado, Remodelación, Evento...)"
+                  value={blockReason}
+                  onChange={(e) => setBlockReason(e.target.value)}
+                  style={{
+                    flex: '1 1 220px',
+                    padding: '0.58rem 0.75rem',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--background)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text)',
+                    fontSize: '0.82rem',
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={isSavingBlock}
+                  onClick={handleSaveDayBlock}
+                  style={{
+                    padding: '0.6rem 1rem',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid rgba(239,68,68,0.55)',
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: '0.8rem',
+                    fontWeight: 900,
+                    cursor: isSavingBlock ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <Lock size={14} /> {isSavingBlock ? 'Guardando...' : 'Guardar Bloqueo'}
+                </button>
+              </div>
+            </div>
+          )}
           {selectedAppointments.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '2rem 0', color: 'var(--text-muted)' }}>
               <Calendar size={32} style={{ margin: '0 auto 1rem', opacity: 0.5 }} />
@@ -4420,6 +4710,29 @@ const getPlanCapabilities = (planName: string) => {
               initialTargetDate={targetAgendaDate}
               onScheduleNew={handleOpenScheduleModal}
               timeFormat={timeFormat}
+              lunchBreak={tenantLunchBreak}
+              canManageBlocks={!isStaffPro}
+              onAddBlockedSlot={async (newSlot) => {
+                if (!tenantId) return;
+                const baseLunch = (tenantLunchBreak && typeof tenantLunchBreak === 'object')
+                  ? tenantLunchBreak
+                  : { start: '12:00', end: '13:00', enabled: false, days: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'], timeFormat };
+                const currentBlocks = resolveBlockedSlots(baseLunch);
+                const nextBlocked = [...currentBlocks, newSlot].sort((a, b) =>
+                  `${a.date} ${a.start || '00:00'}`.localeCompare(`${b.date} ${b.start || '00:00'}`)
+                );
+                const nextLunchBreak = { ...baseLunch, blockedSlots: nextBlocked };
+                setTenantLunchBreak(nextLunchBreak);
+                await supabase.from('tenants').update({ lunch_break: nextLunchBreak }).eq('id', tenantId);
+              }}
+              onRemoveBlockedSlot={async (blockId) => {
+                if (!tenantId) return;
+                const baseLunch = (tenantLunchBreak && typeof tenantLunchBreak === 'object') ? tenantLunchBreak : {};
+                const nextBlocked = resolveBlockedSlots(baseLunch).filter((b) => b.id !== blockId);
+                const nextLunchBreak = { ...baseLunch, blockedSlots: nextBlocked };
+                setTenantLunchBreak(nextLunchBreak);
+                await supabase.from('tenants').update({ lunch_break: nextLunchBreak }).eq('id', tenantId);
+              }}
               onEdit={(apt) => {
                 setEditingApt(apt);
                 setShowEditModal(true);
