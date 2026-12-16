@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Star, Clock, MapPin, Calendar, Bell, ArrowRight, Share2, History, MessageSquare, Award, CheckCircle, CheckCircle2, LayoutGrid, X, Plus, Send, Link2Off, Scissors, Heart, Activity, Coffee, Car, Smartphone, Zap, Smile, Wind, Droplets, Briefcase, ShoppingBag, Sparkles, Cross, Wrench, Shield, Calculator, Building, Book, GraduationCap, PenTool, Home, Hammer, Key, Music, Mic, Ticket, MonitorPlay, Dumbbell, Flame, Timer, Loader2, ExternalLink, Megaphone, Paperclip } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { SmartTimer } from './SmartTimer';
@@ -218,6 +218,12 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
     if (data) setApprovedReviews(data);
   }, [dbBusiness?.id]);
 
+  const showChatRef = useRef(showChat);
+  useEffect(() => {
+    showChatRef.current = showChat;
+    if (showChat) setUnreadCount(0);
+  }, [showChat]);
+
   const fetchChatMessages = useCallback(async () => {
     if (!dbBusiness?.id) return;
     const { data } = await supabase
@@ -225,14 +231,15 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
       .select('*')
       .eq('tenant_id', dbBusiness.id)
       .or(`session_id.eq.${sessionId},is_broadcast.eq.true`)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(100);
     if (data) {
       setChatMessages(data);
       const lastSeen = localStorage.getItem('myturn_chat_last_seen') || '1970-01-01';
       const unread = data.filter(m => !m.is_from_client && m.created_at > lastSeen).length;
-      setUnreadCount(showChat ? 0 : unread);
+      setUnreadCount(showChatRef.current ? 0 : unread);
     }
-  }, [dbBusiness?.id, sessionId, showChat]);
+  }, [dbBusiness?.id, sessionId]);
 
   const sendMessage = async () => {
     if (!chatInput.trim() || !dbBusiness?.id) return;
@@ -834,60 +841,104 @@ export const ClientView: React.FC<{ initialSlug?: string; onOpenBusinessLanding?
 
     if (!dbBusiness?.id) return;
 
-    const chan = supabase.channel('realtime:client_queue').on('postgres_changes', { 
-      event: '*', 
-      schema: 'public', 
-      table: 'appointments', 
-      filter: `tenant_id=eq.${dbBusiness.id}` 
-    }, fetchQueue).subscribe();
-    
-    const tenantChan = supabase.channel('realtime:tenant_status').on('postgres_changes', { 
-      event: 'UPDATE', 
-      schema: 'public', 
-      table: 'tenants', 
-      filter: `id=eq.${dbBusiness.id}` 
-    }, (payload) => {
-      if (payload.new) {
-        const updated = payload.new as any;
-        setDbBusiness(prev => prev ? ({
-          ...prev,
-          isOpen: updated.is_open ?? true,
-          schedule: updated.schedule ?? prev.schedule,
-          lunchBreak: updated.lunch_break ?? prev.lunchBreak,
-          timeFormat: updated.lunch_break !== undefined ? resolveTimeFormat(updated.lunch_break) : prev.timeFormat,
-          allowMultiBooking: updated.lunch_break !== undefined ? resolveAllowMultiBooking(updated.lunch_break) : prev.allowMultiBooking,
-        }) : null);
-        if (updated.is_paused !== undefined) setIsGlobalPaused(updated.is_paused);
+    const businessId = dbBusiness.id;
+    let queueDebounce: ReturnType<typeof setTimeout> | null = null;
+    let chatDebounce: ReturnType<typeof setTimeout> | null = null;
+    let bgPauseTimer: ReturnType<typeof setTimeout> | null = null;
+    let liveChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const scheduleQueueRefresh = () => {
+      if (queueDebounce) clearTimeout(queueDebounce);
+      queueDebounce = setTimeout(fetchQueue, 250);
+    };
+
+    const scheduleChatRefresh = () => {
+      if (chatDebounce) clearTimeout(chatDebounce);
+      chatDebounce = setTimeout(fetchChatMessages, 300);
+    };
+
+    const connectRealtime = () => {
+      if (liveChannel) return;
+      // Single multiplexed channel per business (replaces 5 separate channels; reviews stay on-demand)
+      liveChannel = supabase
+        .channel(`realtime:client:${businessId}`)
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'appointments',
+          filter: `tenant_id=eq.${businessId}`
+        }, scheduleQueueRefresh)
+        .on('postgres_changes', {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'tenants',
+          filter: `id=eq.${businessId}`
+        }, (payload) => {
+          if (payload.new) {
+            const updated = payload.new as any;
+            setDbBusiness(prev => prev ? ({
+              ...prev,
+              isOpen: updated.is_open ?? true,
+              schedule: updated.schedule ?? prev.schedule,
+              lunchBreak: updated.lunch_break ?? prev.lunchBreak,
+              timeFormat: updated.lunch_break !== undefined ? resolveTimeFormat(updated.lunch_break) : prev.timeFormat,
+              allowMultiBooking: updated.lunch_break !== undefined ? resolveAllowMultiBooking(updated.lunch_break) : prev.allowMultiBooking,
+            }) : null);
+            if (updated.is_paused !== undefined) setIsGlobalPaused(updated.is_paused);
+          }
+        })
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'staff_members',
+          filter: `tenant_id=eq.${businessId}`
+        }, scheduleQueueRefresh)
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `tenant_id=eq.${businessId}`
+        }, scheduleChatRefresh)
+        .subscribe();
+    };
+
+    const disconnectRealtime = () => {
+      if (!liveChannel) return;
+      supabase.removeChannel(liveChannel);
+      liveChannel = null;
+    };
+
+    connectRealtime();
+
+    // Free idle background sockets after 45s hidden; immediately reconnect & resync SmartTimer on return
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        if (bgPauseTimer) clearTimeout(bgPauseTimer);
+        bgPauseTimer = setTimeout(() => {
+          disconnectRealtime();
+        }, 45000);
+      } else {
+        if (bgPauseTimer) {
+          clearTimeout(bgPauseTimer);
+          bgPauseTimer = null;
+        }
+        const wasDisconnected = !liveChannel;
+        connectRealtime();
+        setNowTick(Date.now());
+        if (wasDisconnected) {
+          fetchQueue();
+        }
       }
-    }).subscribe();
-    
-    const reviewChan = supabase.channel('realtime:reviews').on('postgres_changes', { 
-      event: '*', 
-      schema: 'public', 
-      table: 'reviews', 
-      filter: `tenant_id=eq.${dbBusiness.id}` 
-    }, fetchApprovedReviews).subscribe();
+    };
 
-    const chatChan = supabase.channel('realtime:chat').on('postgres_changes', { 
-      event: '*', 
-      schema: 'public', 
-      table: 'messages', 
-      filter: `tenant_id=eq.${dbBusiness.id}` 
-    }, fetchChatMessages).subscribe();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    const staffChan = supabase.channel('realtime:client_staff').on('postgres_changes', {
-      event: '*',
-      schema: 'public',
-      table: 'staff_members',
-      filter: `tenant_id=eq.${dbBusiness.id}`
-    }, fetchQueue).subscribe();
-
-    return () => { 
-      supabase.removeChannel(chan); 
-      supabase.removeChannel(tenantChan);
-      supabase.removeChannel(reviewChan);
-      supabase.removeChannel(chatChan);
-      supabase.removeChannel(staffChan);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (queueDebounce) clearTimeout(queueDebounce);
+      if (chatDebounce) clearTimeout(chatDebounce);
+      if (bgPauseTimer) clearTimeout(bgPauseTimer);
+      disconnectRealtime();
     };
   }, [dbBusiness?.id, fetchChatMessages]);
 

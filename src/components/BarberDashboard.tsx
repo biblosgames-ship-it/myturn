@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { isGlobalAdminEmail } from '../lib/adminConfig';
@@ -579,7 +579,32 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
 
 
 
-  // Supabase Real-time Sync for Appointments
+  const alarmEnabledRef = useRef(alarmEnabled);
+  useEffect(() => {
+    alarmEnabledRef.current = alarmEnabled;
+  }, [alarmEnabled]);
+
+  const selectedDateRef = useRef(selectedDate);
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
+
+  // Helper: computes start ISO window so old historical rows never crowd out today or future (3-12+ months ahead) bookings
+  const getAppointmentsWindowStartIso = useCallback((focusDateStr?: string) => {
+    const now = new Date();
+    const defaultStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14, 0, 0, 0, 0);
+    if (focusDateStr && /^\d{4}-\d{2}-\d{2}$/.test(focusDateStr)) {
+      const [y, m, d] = focusDateStr.split('-').map(Number);
+      const selDate = new Date(y, m - 1, d, 0, 0, 0, 0);
+      if (selDate.getTime() < defaultStart.getTime()) {
+        // Owner navigated to a past date older than 14 days: expand window to start of that month
+        return new Date(y, m - 1, 1, 0, 0, 0, 0).toISOString();
+      }
+    }
+    return defaultStart.toISOString();
+  }, []);
+
+  // Supabase Real-time Sync for Appointments (windowed from recent past -> ALL future dates, 3+ months ahead included)
   useEffect(() => {
     if (!tenantId) {
       setAppointments([]);
@@ -588,16 +613,20 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
 
     // Clear any previous tenant's appointments immediately before fetching the active tenant
     setAppointments([]);
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const fetchAppointments = async () => {
-      const { data, error } = await supabase
+      const windowStartIso = getAppointmentsWindowStartIso(selectedDateRef.current);
+      const { data } = await supabase
         .from('appointments')
-        .select('*, services(name, duration_minutes)')
+        .select('id, client_name, date_time, status, staff_id, session_id, admin_notes, custom_form_responses, started_at, services(name, duration_minutes)')
         .eq('tenant_id', tenantId)
-        .order('date_time', { ascending: true });
+        .gte('date_time', windowStartIso)
+        .order('date_time', { ascending: true })
+        .limit(1000);
         
       if (data) {
-        setAppointments(data.map(d => {
+        setAppointments(data.map((d: any) => {
           const dateObj = new Date(d.date_time);
           const year = dateObj.getFullYear();
           const month = String(dateObj.getMonth() + 1).padStart(2, '0');
@@ -625,6 +654,11 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
       }
     };
 
+    const scheduleFetch = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(fetchAppointments, 220);
+    };
+
     fetchAppointments();
 
     const channel = supabase.channel(`realtime:appointments:${tenantId}`)
@@ -632,7 +666,7 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
          if (payload.eventType === 'INSERT') {
            const newApt = payload.new as any;
            // Only sound alarm for non-manual registrations (online bookings)
-           if (newApt.source !== 'walkin' && alarmEnabled) {
+           if (newApt.source !== 'walkin' && alarmEnabledRef.current) {
              alarmAudio.currentTime = 0;
              alarmAudio.play().catch(e => console.warn("Audio play blocked:", e));
              
@@ -649,12 +683,71 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
              setTimeout(() => setShowAlarmFlash(false), 5000);
            }
          }
-         fetchAppointments();
+         scheduleFetch();
       })
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
-  }, [tenantId, alarmEnabled, alarmAudio]);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      supabase.removeChannel(channel);
+    };
+  }, [tenantId, alarmAudio, getAppointmentsWindowStartIso]);
+
+  // If the owner navigates the calendar to a past date older than the default 14-day window, load that month on demand
+  useEffect(() => {
+    if (!tenantId || !selectedDate || !/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) return;
+    const now = new Date();
+    const defaultStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14, 0, 0, 0, 0);
+    const [y, m, d] = selectedDate.split('-').map(Number);
+    const selDate = new Date(y, m - 1, d, 0, 0, 0, 0);
+    if (selDate.getTime() >= defaultStart.getTime()) return;
+
+    const monthStartIso = new Date(y, m - 1, 1, 0, 0, 0, 0).toISOString();
+    const monthEndIso = new Date(y, m, 1, 0, 0, 0, 0).toISOString();
+    let cancelled = false;
+
+    (async () => {
+      const { data } = await supabase
+        .from('appointments')
+        .select('id, client_name, date_time, status, staff_id, session_id, admin_notes, custom_form_responses, started_at, services(name, duration_minutes)')
+        .eq('tenant_id', tenantId)
+        .gte('date_time', monthStartIso)
+        .lt('date_time', monthEndIso)
+        .order('date_time', { ascending: true })
+        .limit(1000);
+
+      if (cancelled || !data || data.length === 0) return;
+      const mapped: Appointment[] = data.map((row: any) => {
+        const dateObj = new Date(row.date_time);
+        const yr = dateObj.getFullYear();
+        const mo = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const dy = String(dateObj.getDate()).padStart(2, '0');
+        return {
+          id: row.id,
+          clientName: row.client_name,
+          service: row.services?.name || 'Servicio',
+          time: dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
+          date: `${yr}-${mo}-${dy}`,
+          status: (row.status === 'arrived' || row.status === 'reschedule_pending') ? 'waiting' : row.status as any,
+          arrived: row.status === 'attending' || row.status === 'arrived',
+          staffId: row.staff_id || undefined,
+          sessionId: row.session_id || undefined,
+          adminNotes: row.admin_notes || '',
+          customFormResponses: row.custom_form_responses || {},
+          startedAt: row.started_at || null,
+          durationMinutes: row.services?.duration_minutes || 30
+        };
+      });
+      setAppointments((prev) => {
+        const byId = new Map<string, Appointment>();
+        prev.forEach((a) => byId.set(a.id, a));
+        mapped.forEach((a) => byId.set(a.id, a));
+        return Array.from(byId.values()).sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+      });
+    })();
+
+    return () => { cancelled = true; };
+  }, [tenantId, selectedDate]);
 
   // 1. Resolve Tenant Identity (Only once on mount — server-verified, never trusts localStorage for non-admins)
   useEffect(() => {
@@ -1073,8 +1166,8 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
     };
     fetchSavedCustomers();
 
-    // Setup Realtime Sync
-    const tenantChannel = supabase.channel('tenant-sync')
+    // Setup Realtime Sync (tenant-scoped channel name)
+    const tenantChannel = supabase.channel(`tenant-sync:${tenantId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_members', filter: `tenant_id=eq.${tenantId}` }, () => {
         loadMetadata();
       })
@@ -1292,11 +1385,14 @@ export const BarberDashboard: React.FC<BarberDashboardProps> = ({ onSwitchToAdmi
   // Load Transactions & Realtime Listener
   const fetchTransactions = useCallback(async () => {
     if (!tenantId) return;
+    const sixMonthsAgoIso = new Date(Date.now() - 180 * 24 * 60 * 60 * 1000).toISOString();
     const { data } = await supabase
       .from('transactions')
-      .select('*')
+      .select('id, type, amount, payment_method, category, description, notes, subtotal, discount_percent, created_at, staff_id')
       .eq('tenant_id', tenantId)
-      .order('created_at', { ascending: false });
+      .gte('created_at', sixMonthsAgoIso)
+      .order('created_at', { ascending: false })
+      .limit(1000);
     if (data) {
       setTransactions(data.map(t => {
         const txDate = new Date(t.created_at);

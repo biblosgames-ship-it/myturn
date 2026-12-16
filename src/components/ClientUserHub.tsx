@@ -224,6 +224,9 @@ export const ClientUserHub: React.FC<ClientUserHubProps> = ({ onSelectBusiness, 
   const [scanStep, setScanStep] = useState<'idle' | 'scanning' | 'success'>('idle');
   const [isScanningSimulated, setIsScanningSimulated] = useState(false);
   const [discoverBusinesses, setDiscoverBusinesses] = useState<SavedBusiness[]>([]);
+  const [hasMoreBusinesses, setHasMoreBusinesses] = useState(false);
+  const [loadingMoreBusinesses, setLoadingMoreBusinesses] = useState(false);
+  const [discoverOffset, setDiscoverOffset] = useState(0);
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
   const [showShareModal, setShowShareModal] = useState(false);
   const [scheduleModalBusiness, setScheduleModalBusiness] = useState<SavedBusiness | null>(null);
@@ -545,55 +548,129 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
     return () => subscription.unsubscribe();
   }, []);
 
-  const fetchDiscoverBusinesses = async () => {
+  const DIRECTORY_SELECT_COLUMNS =
+    'id, slug, name, professional_name, professional_title, logo_url, logo, cover_url, address, color, latitude, longitude, map_url, is_open, is_paused, schedule, lunch_break, rating_value, category, industry, is_featured, featured_badge, created_at';
+  const DIRECTORY_PAGE_SIZE = 60;
+
+  const mapTenantRowToBusiness = (t: any): SavedBusiness => {
+    const parsedCoords = parseCoordsFromMapUrl(t.map_url);
+    return {
+      id: t.slug || t.id,
+      realId: t.id,
+      name: t.name,
+      professional: t.professional_name || 'Personal Principal',
+      title: t.professional_title || 'Servicios',
+      logo: t.logo_url || t.logo || '/logo-myturn.png',
+      coverUrl: t.cover_url || undefined,
+      address: t.address || undefined,
+      brandColor: t.color || '#f59e0b',
+      latitude: typeof t.latitude === 'number' ? t.latitude : (parsedCoords?.lat ?? null),
+      longitude: typeof t.longitude === 'number' ? t.longitude : (parsedCoords?.lng ?? null),
+      isOpen: t.is_open ?? true,
+      isPaused: Boolean(t.is_paused),
+      schedule: Array.isArray(t.schedule) ? t.schedule : [],
+      timeFormat: resolveTimeFormat(t.lunch_break),
+      rating: Number(t.rating_value || 5.0),
+      lastVisit: 'Sugerido',
+      category: t.category,
+      industry: t.industry,
+      isFeatured: Boolean(t.is_featured),
+      featuredBadge: t.featured_badge || 'DESTACADO',
+      createdAt: t.created_at || ''
+    };
+  };
+
+  const fetchDiscoverBusinesses = async (offset = 0, append = false) => {
     try {
-      const { data, error } = await supabase
+      if (append) setLoadingMoreBusinesses(true);
+      let { data, error } = await supabase
         .from('tenants')
-        .select('*')
+        .select(DIRECTORY_SELECT_COLUMNS)
         .order('created_at', { ascending: false })
-        .limit(120);
+        .range(offset, offset + DIRECTORY_PAGE_SIZE - 1);
+
+      if (error && String(error.code) === '42703') {
+        const retry = await supabase
+          .from('tenants')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .range(offset, offset + DIRECTORY_PAGE_SIZE - 1);
+        data = retry.data as any;
+        error = retry.error;
+      }
 
       if (error) throw error;
-      
+
       if (data) {
-        setDiscoverBusinesses(
-          data
-            .filter(t => t.name && !String(t.name).startsWith('Invitación:'))
-            .map(t => {
-              const parsedCoords = parseCoordsFromMapUrl(t.map_url);
-              return {
-                id: t.slug || t.id,
-                realId: t.id,
-                name: t.name,
-                professional: t.professional_name || 'Personal Principal',
-                title: t.professional_title || 'Servicios',
-                logo: t.logo_url || t.logo || '/logo-myturn.png',
-                coverUrl: t.cover_url || undefined,
-                address: t.address || undefined,
-                brandColor: t.color || '#f59e0b',
-                latitude: typeof t.latitude === 'number' ? t.latitude : (parsedCoords?.lat ?? null),
-                longitude: typeof t.longitude === 'number' ? t.longitude : (parsedCoords?.lng ?? null),
-                isOpen: t.is_open ?? true,
-                isPaused: Boolean(t.is_paused),
-                schedule: Array.isArray(t.schedule) ? t.schedule : [],
-                timeFormat: resolveTimeFormat(t.lunch_break),
-                rating: Number(t.rating_value || 5.0),
-                lastVisit: 'Sugerido',
-                category: t.category,
-                industry: t.industry,
-                isFeatured: Boolean(t.is_featured),
-                featuredBadge: t.featured_badge || 'DESTACADO',
-                createdAt: t.created_at || ''
-              };
-            })
-        );
+        const mapped = data
+          .filter((t: any) => t.name && !String(t.name).startsWith('Invitación:'))
+          .map(mapTenantRowToBusiness);
+
+        setHasMoreBusinesses(data.length === DIRECTORY_PAGE_SIZE);
+        setDiscoverOffset(offset + data.length);
+        setDiscoverBusinesses((prev) => {
+          if (!append) return mapped;
+          const byId = new Map<string, SavedBusiness>();
+          prev.forEach((b) => byId.set(b.realId || b.id, b));
+          mapped.forEach((b) => byId.set(b.realId || b.id, b));
+          return Array.from(byId.values());
+        });
       }
     } catch (err) {
       console.warn('Error fetching discover businesses:', err);
-      // No businesses found? Keep it empty but don't crash
-      setDiscoverBusinesses([]);
+      if (!append) setDiscoverBusinesses([]);
+    } finally {
+      if (append) setLoadingMoreBusinesses(false);
     }
   };
+
+  // Server-side search so businesses beyond the current page are always discoverable (scales to 5,000+ tenants)
+  useEffect(() => {
+    const q = searchTerm.trim();
+    if (q.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const safe = q.replace(/[%_,()]/g, ' ').trim();
+        if (!safe) return;
+        const orFilter = `name.ilike.%${safe}%,address.ilike.%${safe}%,professional_name.ilike.%${safe}%,category.ilike.%${safe}%,industry.ilike.%${safe}%`;
+        let { data, error } = await supabase
+          .from('tenants')
+          .select(DIRECTORY_SELECT_COLUMNS)
+          .or(orFilter)
+          .limit(60);
+
+        if (error && String(error.code) === '42703') {
+          const retry = await supabase
+            .from('tenants')
+            .select('*')
+            .or(orFilter)
+            .limit(60);
+          data = retry.data as any;
+          error = retry.error;
+        }
+        if (cancelled || error || !data || data.length === 0) return;
+
+        const mapped = data
+          .filter((t: any) => t.name && !String(t.name).startsWith('Invitación:'))
+          .map(mapTenantRowToBusiness);
+
+        setDiscoverBusinesses((prev) => {
+          const byId = new Map<string, SavedBusiness>();
+          prev.forEach((b) => byId.set(b.realId || b.id, b));
+          mapped.forEach((b) => byId.set(b.realId || b.id, b));
+          return Array.from(byId.values());
+        });
+      } catch (err) {
+        console.warn('Server directory search error:', err);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchTerm]);
 
   useEffect(() => {
     fetchDiscoverBusinesses();
@@ -1488,6 +1565,29 @@ Pruébala y me avisas para agendar mi próxima cita por ahí.`;
             </div>
           )}
         </section>
+      )}
+
+      {hasMoreBusinesses && (
+        <div style={{ display: 'flex', justifyContent: 'center', margin: '0.35rem 0 0.75rem' }}>
+          <button
+            type="button"
+            onClick={() => fetchDiscoverBusinesses(discoverOffset, true)}
+            disabled={loadingMoreBusinesses}
+            style={{
+              padding: '0.7rem 1.45rem',
+              borderRadius: '999px',
+              background: 'rgba(255,255,255,0.06)',
+              border: '1px solid rgba(255,255,255,0.14)',
+              color: '#f4f4f5',
+              fontSize: '0.84rem',
+              fontWeight: 800,
+              cursor: loadingMoreBusinesses ? 'wait' : 'pointer',
+              opacity: loadingMoreBusinesses ? 0.65 : 1
+            }}
+          >
+            {loadingMoreBusinesses ? 'Cargando más negocios...' : 'Cargar más negocios'}
+          </button>
+        </div>
       )}
 
       {/* Animated Hand-Holding-iPhone Live Chronometer Recommendation Banner */}
